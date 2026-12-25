@@ -9,15 +9,18 @@ extension _Planning on _HomeState {
         box(
           SizedBox(
             width: min(44, (MediaQuery.sizeOf(context).width - 58) / 7),
-            height: 66,
+            height: max(66, MediaQuery.textScalerOf(context).scale(44) + 15),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                txt(
-                  days[d - (p.end - 6)].substring(0, 3),
-                  12,
-                  d == day ? white : muted,
-                  700,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: txt(
+                    days[d - (p.end - 6)].substring(0, 3),
+                    12,
+                    d == day ? white : muted,
+                    700,
+                  ),
                 ),
                 gap(2),
                 h('${civil(d).day}', 19, d == day ? sun : ink),
@@ -105,18 +108,18 @@ extension _Planning on _HomeState {
         col([
           if (active.isNotEmpty)
             heroMeal(active.first)
-          else if (k.upcoming.isNotEmpty)
+          else if (k.nextSlot != null)
             tile(
               'Aucun autre repas ce jour',
               () => go(0),
-              detail: 'Prochain repas · ${slotName(k.upcoming.first)}',
+              detail: 'Prochain repas · ${slotName(k.nextSlot!)}',
             )
           else if (p.active.any(
             (s) => s >= k.earliest && k.plan[s]?.done != true,
           ))
             tile(
-              'Repas à planifier',
-              () => go(1),
+              k.plan.isEmpty ? 'Générer mon planning' : 'Repas à planifier',
+              () => k.plan.isEmpty ? proposal(context) : go(1),
               detail: 'Voir les créneaux à compléter',
             )
           else
@@ -214,6 +217,7 @@ extension _Planning on _HomeState {
             ),
         ],
       ),
+      reviewTile(),
       if (urgent.isNotEmpty) h('À consommer en priorité', 22),
       for (final l in urgent) priority(l),
     ], 10);
@@ -224,6 +228,7 @@ extension _Planning on _HomeState {
           .where(
             (l) =>
                 l.valid(today) &&
+                !restricted(l.name, p) &&
                 l.expiry != null &&
                 l.expiry! <= today + 2 &&
                 l.recipe == null,
@@ -235,7 +240,7 @@ extension _Planning on _HomeState {
       if (!l.valid(s ~/ 2)) continue;
       for (final id in k.choices()) {
         final m = Meal(id, p.people);
-        final q = m.needs[l.name];
+        final q = m.needs[l.productId];
         if (q == null || k.plan[s]!.id == id || l.u != unit(l.name)) continue;
         if (k.plan[s]!.leftover != null) continue;
         final free = k.usedFrom(l, s, m);
@@ -260,6 +265,27 @@ extension _Planning on _HomeState {
 
   Widget heroMeal(int s) {
     final m = k.plan[s]!;
+    if (MediaQuery.textScalerOf(context).scale(16) > 18) {
+      return box(
+        col([
+          row(
+            col([
+              sub(meals[s % 2]),
+              h(m.recipe.name, 24),
+              txt('${m.recipe.time} · ${money(m.cost)}', 14),
+            ]),
+            dish(m.id, 88, 88, 44),
+          ),
+          btn(
+            m.reserved > 0 ? 'Restes' : 'Cuisiner',
+            () => recipe(m.id, slot: s, prep: true),
+            color: ink,
+          ),
+        ]),
+        color: sun,
+        on: () => recipe(m.id, slot: s),
+      );
+    }
     return box(
       LayoutBuilder(
         builder: (c, b) {
@@ -388,13 +414,15 @@ extension _Planning on _HomeState {
   Widget planning() => col([
     row(
       col([sub('$period  ·  ${p.people} personnes'), h('Planning')], 3),
-      btn(
-        'Régénérer',
-        p.end < today ? null : () => proposal(context),
-        color: sun,
-        icon: 'RefreshCw',
-        small: true,
-      ),
+      k.plan.isEmpty
+          ? gap(0)
+          : btn(
+              'Régénérer',
+              p.end < today ? null : () => proposal(context),
+              color: sun,
+              icon: 'RefreshCw',
+              small: true,
+            ),
     ),
     Row(
       children: [
@@ -403,6 +431,8 @@ extension _Planning on _HomeState {
         circle('ArrowRight', nextWeek, label: 'Semaine suivante'),
       ],
     ),
+    if (k.plan.isEmpty && p.end >= today)
+      btn('Générer mon planning', () => proposal(context), color: sun),
     calendar(),
     txt(
       '${k.covered}/${p.active.length} repas couverts · ${dateLabel(day, weekday: true)}',
@@ -430,10 +460,14 @@ extension _Planning on _HomeState {
           tag(
             k.total > p.limit
                 ? 'Dépassé'
-                : k.partial
+                : !k.reliable
                 ? 'À compléter'
                 : 'Respecté',
-            k.total > p.limit ? peach : lime,
+            k.total > p.limit
+                ? peach
+                : !k.reliable
+                ? butter
+                : lime,
           ),
         ),
         gap(2),
@@ -566,11 +600,15 @@ extension _Planning on _HomeState {
       return;
     }
     final total = k.forecast(draft);
-    final ok = await confirm(
+    final ok = await preview(
       context,
-      'Adapter un repas',
-      '${slotName(s)}\n${old?.recipe.name ?? 'Non planifié'} → ${next.recipe.name}\n$note\n${shoppingChanges(draft, p)}\nTotal prévu  ${money(k.total)} → ${money(total)}${total > p.limit ? "\nDépassement de ${money(total - p.limit)}" : ""}',
-      total > p.limit ? 'Résoudre le dépassement' : 'Confirmer le remplacement',
+      draft,
+      p,
+      title: 'Adapter un repas',
+      note: note,
+      action: total > p.limit
+          ? 'Résoudre le dépassement'
+          : 'Confirmer le remplacement',
     );
     if (!ok || !mounted) return;
     if (total > p.limit) {
@@ -619,45 +657,11 @@ extension _Planning on _HomeState {
       await resolve(c, week, settings: pref);
       return;
     }
-    if (await confirm(
-          c,
-          'Nouvelle proposition',
-          differences(week, pref),
-          'Appliquer',
-        ) &&
-        mounted) {
+    if (await preview(c, week, pref) && mounted) {
       if (c.mounted) await applyPlan(c, week, pref);
     }
   }
 
-  String shoppingChanges(Plan draft, Preferences pref) {
-    final before = k.needs, after = k.shopping(draft, pref);
-    return [
-      'Courses · ${money(k.estimate(before))} → ${money(k.estimate(after))}',
-      for (final name in {...before.keys, ...after.keys})
-        if (before[name] != after[name])
-          '$name · ${qty(before[name] ?? 0, unit(name))} → ${qty(after[name] ?? 0, unit(name))}',
-    ].join('\n');
-  }
-
-  String differences(Plan week, Preferences pref) => [
-    shoppingChanges(week, pref),
-    for (final entry in k.weeks.entries)
-      if (entry.key != k.selected)
-        for (final e in entry.value.entries)
-          if (!e.value.done &&
-              e.key >= k.earliest &&
-              pref.away(e.key) &&
-              !p.away(e.key))
-            '${slotName(e.key)} · ${e.value.recipe.name} → À l’extérieur',
-    'Budget · ${money(k.total)} → ${money(k.forecast(week, pref))}',
-    for (final s in {...week.keys, ...k.plan.keys}.toList()..sort())
-      if (k.plan[s]?.id != week[s]?.id ||
-          k.plan[s]?.n != week[s]?.n ||
-          k.plan[s]?.leftover != week[s]?.leftover ||
-          k.plan[s]?.reserved != week[s]?.reserved)
-        '${slotName(s)}\n${k.plan[s]?.recipe.name ?? "—"} → ${week[s]?.recipe.name ?? (pref.away(s) ? "À l’extérieur" : "Non planifié")} ${week[s]?.n ?? ""}',
-  ].join('\n');
   Future<void> resolve(
     BuildContext c,
     Plan week, {
@@ -684,30 +688,26 @@ extension _Planning on _HomeState {
           k.budgetFor(week, pref).spent > pref.limit
               ? 'Les achats confirmés dépassent déjà le plafond.'
               : possible
-              ? differences(cheaper, pref)
+              ? 'Alternative à ${money(k.forecast(cheaper, pref))} · Les achats déjà effectués sont conservés.'
               : 'Aucune proposition dans ce budget. Les exclusions sont conservées.',
         ),
-        if (possible)
-          btn('Appliquer la proposition', () => Navigator.pop(ctx, 1)),
+        if (possible) btn('Voir la proposition', () => Navigator.pop(ctx, 1)),
         btn('Modifier le budget', () => Navigator.pop(ctx, 2), color: sand),
         link('Garder mon planning', () => Navigator.pop(ctx)),
       ]),
     );
     if (!mounted) return;
     if (accepted == 1) {
-      if (c.mounted) await applyPlan(c, cheaper, pref);
+      if (c.mounted && await preview(c, cheaper, pref) && c.mounted) {
+        await applyPlan(c, cheaper, pref);
+      }
     }
     if (accepted == 2 && c.mounted) {
       final updated = await editBudget(c, pref);
       if (updated != null && c.mounted) {
         if (k.forecast(week, updated) > updated.limit) {
           await resolve(c, week, settings: updated, locked: locked);
-        } else if (await confirm(
-              c,
-              'Appliquer les changements ?',
-              differences(week, updated),
-            ) &&
-            c.mounted) {
+        } else if (await preview(c, week, updated) && c.mounted) {
           await applyPlan(c, week, updated);
         }
       }

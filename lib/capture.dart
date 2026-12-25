@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'ui.dart';
+import 'domain.dart';
+import 'validation.dart';
 import 'motion.dart';
 
 bool secureCamera(Uri url) =>
@@ -74,7 +76,10 @@ class _CaptureScreenState extends State<CaptureScreen>
       } else {
         final cameras = await widget.devices();
         if (!mounted || version != generation) return;
-        if (cameras.isEmpty) throw StateError('Caméra absente');
+        if (cameras.isEmpty) {
+          problem = 'Caméra indisponible. Aucun appareil détecté. Importez une photo depuis la galerie.';
+          return;
+        }
         final device = cameras.firstWhere(
           (d) => d.lensDirection == CameraLensDirection.back,
           orElse: () => cameras.first,
@@ -88,7 +93,11 @@ class _CaptureScreenState extends State<CaptureScreen>
         await ctl.initialize();
       }
     } catch (e) {
-      if (mounted && version == generation) problem = 'Caméra indisponible. Vérifiez les autorisations et fermez les autres applications qui utilisent la caméra.';
+      if (mounted && version == generation) {
+        problem = e is CameraException && e.code.startsWith('CameraAccess')
+            ? 'Caméra indisponible. Autorisez la caméra dans les réglages puis réessayez.'
+            : 'Caméra indisponible. Vérifiez les autorisations et fermez les autres applications qui utilisent la caméra.';
+      }
     } finally {
       if (mounted && version == generation) {
         starting = false;
@@ -99,6 +108,7 @@ class _CaptureScreenState extends State<CaptureScreen>
 
   Future<void> close() async {
     generation++;
+    busy = false;
     starting = false;
     final old = camera, reader = scanner;
     camera = null;
@@ -151,7 +161,12 @@ class _CaptureScreenState extends State<CaptureScreen>
     for (final item in capture.barcodes) {
       if (gate.accept(item.rawValue)) {
         HapticFeedback.lightImpact();
-        Navigator.pop(context, item.rawValue);
+        final kind = switch (item.format) {
+          BarcodeFormat.code128 => CodeKind.code128,
+          BarcodeFormat.upcE => CodeKind.upce,
+          _ => CodeKind.gtin,
+        };
+        Navigator.pop(context, codeKey(item.rawValue!, kind));
         return;
       }
     }
@@ -159,15 +174,18 @@ class _CaptureScreenState extends State<CaptureScreen>
 
   Future<void> shoot() async {
     if (busy || camera == null) return;
+    final version = generation;
     setState(() => busy = true);
     try {
       final shot = await camera!.takePicture();
       final bytes = await shot.readAsBytes();
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      if (mounted &&
+          version == generation &&
+          ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(context, bytes);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && version == generation) {
         setState(() {
           problem = 'Photo impossible. Réessayez ou importez une image.';
           busy = false;

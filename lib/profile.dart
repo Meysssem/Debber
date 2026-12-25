@@ -72,7 +72,7 @@ extension _Profile on _HomeState {
               sub('Préférence enregistrée · démonstration en français.'),
             ]),
           ),
-          detail: k.language,
+          detail: '${k.language} · traduction arabe indisponible',
           start: glyph('Languages'),
         ),
         tile(
@@ -80,9 +80,10 @@ extension _Profile on _HomeState {
           () {
             k.ramadan = !k.ramadan;
             k.update();
-            toast(c, 'Préférence enregistrée · planning inchangé');
           },
-          detail: k.ramadan ? 'Activé' : 'Désactivé',
+          detail: k.ramadan
+              ? 'Préférence enregistrée · planning inchangé'
+              : 'Simulation · planning inchangé',
           start: glyph('Moon'),
         ),
         tile(
@@ -121,7 +122,7 @@ extension _Profile on _HomeState {
                 ),
             ]),
           ),
-          detail: k.alerts.any((v) => v) ? 'Activées' : 'Désactivées',
+          detail: 'Simulation · aucune alerte envoyée',
           start: glyph('Bell'),
         ),
         tile(

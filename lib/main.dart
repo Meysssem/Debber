@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'products.dart';
 import 'catalog.dart';
 import 'instructions.dart';
 import 'store.dart';
+import 'planner.dart';
 import 'ui.dart';
 import 'motion.dart';
 
@@ -23,6 +25,9 @@ part 'cooking.dart';
 part 'setup.dart';
 part 'profile.dart';
 part 'intake.dart';
+part 'review.dart';
+part 'lot_form.dart';
+part 'comparison.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -116,7 +121,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   late Kitchen k;
   Preferences get p => k.prefs;
   int get today => k.today;
-  int tab = 0, category = 0;
+  int tab = 0, category = 0, location = 0, urgency = 0;
+  String stockQuery = "";
+  int filterEpoch = 0;
+  void clearFilters() {
+    filterEpoch++;
+    stockQuery = "";
+    category = 0;
+    location = 0;
+    urgency = 0;
+  }
+
   late int day, lastSlot;
   late bool welcome;
   bool byRecipe = false;
@@ -126,7 +141,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     super.initState();
     welcome = session.active == null;
     k = session.active ?? Kitchen(clock: session.clock);
-    if (!welcome && p.end < today) k.select(today);
+    if (!welcome) k.focusNext();
     day = k.upcoming.isNotEmpty ? k.upcoming.first ~/ 2 : p.start;
     lastSlot = k.earliest;
     WidgetsBinding.instance.addObserver(this);
@@ -135,6 +150,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (!mounted) return;
       if (session.draft != null && session.mode == 'setup') configure();
       recoverPicker();
+      for (final asset in ['9107f40c59ab6361', ...photos.take(2)]) {
+        final source = AssetImage('assets/$asset.png');
+        if (asset == photos.first || asset == photos[1]) {
+          for (final width in [186, 210, 228]) {
+            precacheImage(ResizeImage(source, width: width), context);
+          }
+        } else {
+          precacheImage(source, context);
+        }
+      }
     });
   }
 
@@ -142,7 +167,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (!mounted || lastSlot == k.earliest) return;
     lastSlot = k.earliest;
     if (tab == 0 && ModalRoute.of(context)?.isCurrent == true) {
-      if (p.end < today) k.select(today);
+      k.focusNext();
       day = k.upcoming.isEmpty ? today : k.upcoming.first ~/ 2;
     }
     k.update();
@@ -184,7 +209,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       tab = i;
       welcome = false;
       if (i == 0) {
-        if (p.end < today) k.select(today);
+        k.focusNext();
         day = k.upcoming.isEmpty ? p.start : k.upcoming.first ~/ 2;
       }
     });
@@ -195,7 +220,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     k = next;
     lastSlot = k.earliest;
     day = p.start;
-    category = 0;
+    clearFilters();
     byRecipe = false;
     go(0);
   }

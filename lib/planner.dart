@@ -45,7 +45,7 @@ class LocalPlanner implements PlanningEngine {
           result[s] = old;
           continue;
         }
-        if (old.leftover != null && old.leftover!.valid(s ~/ 2)) {
+        if (old.leftover?.expiry != null && old.leftover!.valid(s ~/ 2)) {
           result[s] = old.n == prefs.people
               ? old
               : Meal(
@@ -67,7 +67,7 @@ class LocalPlanner implements PlanningEngine {
                   l.valid(s ~/ 2) &&
                   l.expiry != null &&
                   l.expiry! <= s ~/ 2 + 2 &&
-                  recipe.base.containsKey(l.name),
+                  recipe.requirements(prefs.people).containsKey(l.productId),
             )
             .length;
         final repeats = result.values.where((m) => m.id == i).length;
@@ -105,8 +105,9 @@ class StockAllocator {
       stock
           .where(
             (l) =>
-                l.name == name &&
-                l.u == unit(name) &&
+                l.productId ==
+                    (byId.containsKey(name) ? name : ingredientId(name)) &&
+                l.u == (byId[l.productId]?.measure ?? l.u) &&
                 l.recipe == null &&
                 l.valid(day) &&
                 l.q > 0,

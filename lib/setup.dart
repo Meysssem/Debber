@@ -41,7 +41,7 @@ extension _Setup on _HomeState {
                   top: w * .26,
                   child: Transform.rotate(
                     angle: -.14,
-                    child: tag('Budget respecté', sun),
+                    child: tag('Budget en DA', sun),
                   ),
                 ),
                 Positioned(
@@ -154,12 +154,7 @@ extension _Setup on _HomeState {
         }
         week[s] = Meal(k.choices().first, p.people);
       }
-      if (!await confirm(
-            c,
-            'Actualiser ce créneau ?',
-            differences(week, draft),
-            'Appliquer',
-          ) ||
+      if (!await preview(c, week, draft, title: 'Actualiser ce créneau ?') ||
           !c.mounted) {
         return;
       }
@@ -242,6 +237,7 @@ extension _Setup on _HomeState {
           }
 
           Future<void> next() async {
+            if (!await checkSettings(c, pref) || !c.mounted) return;
             if (edit != null) {
               if (step < 3 ||
                   k.future.any((s) => !pref.allows(k.plan[s]!.id))) {
@@ -251,10 +247,11 @@ extension _Setup on _HomeState {
                 }
                 if (!k.complete(draft, pref) &&
                     !pref.active.any((s) => s >= k.earliest)) {
-                  if (await confirm(
+                  if (await preview(
                         c,
-                        'Actualiser le foyer ?',
-                        differences(draft, pref),
+                        draft,
+                        pref,
+                        title: 'Actualiser le foyer ?',
                       ) &&
                       c.mounted) {
                     await applyPlan(c, draft, pref);
@@ -508,7 +505,14 @@ extension _Setup on _HomeState {
                                       circle(
                                         'Plus',
                                         () {
-                                          pref.people++;
+                                          if (pref.people < Rules.maxPeople) {
+                                            pref.people++;
+                                          } else {
+                                            toast(
+                                              c,
+                                              '99 personnes au maximum.',
+                                            );
+                                          }
                                           rebuild();
                                         },
                                         color: green,
@@ -646,13 +650,20 @@ extension _Setup on _HomeState {
                         await sheet(
                           c,
                           (ctx, r) => col([
-                            field('Nom', '', (v) {
-                              custom = v.trim();
-                              r();
-                            }),
+                            field(
+                              'Nom',
+                              '',
+                              (v) {
+                                custom = v.trim();
+                                r();
+                              },
+                              error: custom.isEmpty
+                                  ? null
+                                  : Rules.nameError(custom),
+                            ),
                             btn(
                               'Ajouter',
-                              custom.isEmpty
+                              Rules.nameError(custom) != null
                                   ? null
                                   : () {
                                       pref.tools.add(custom);
@@ -679,7 +690,7 @@ extension _Setup on _HomeState {
                           runSpacing: 8,
                           children: [
                             for (final name in group.value.where(
-                              (s) => s.toLowerCase().contains(query),
+                              (s) => normalized(s).contains(normalized(query)),
                             ))
                               btn(
                                 pref.excluded.contains(name)
@@ -942,9 +953,18 @@ extension _Setup on _HomeState {
               ),
               if (model.complete(cheaper, pref) && estimate <= pref.limit) ...[
                 h('Alternative · ${money(estimate)}', 23),
-                for (final s in pref.active.where(cheaper.containsKey))
-                  txt('${slotName(s)} · ${cheaper[s]!.recipe.name}'),
-                btn('Appliquer la proposition', () => finish(cheaper)),
+                btn('Voir la proposition', () async {
+                  if (await preview(
+                        ctx,
+                        cheaper,
+                        pref,
+                        model: model,
+                        previous: week,
+                      ) &&
+                      ctx.mounted) {
+                    finish(cheaper);
+                  }
+                }),
               ] else
                 sub('Aucune solution trouvée sans modifier vos contraintes.'),
               btn('Modifier le budget', () async {
@@ -952,7 +972,8 @@ extension _Setup on _HomeState {
                 if (changed != null && ctx.mounted) {
                   pref
                     ..monthly = changed.monthly
-                    ..limit = changed.limit;
+                    ..limit = changed.limit
+                    ..confirmedLimit = changed.confirmedLimit;
                   model.update();
                   Navigator.pop(ctx);
                   if (c.mounted) generate(c, model);

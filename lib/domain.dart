@@ -55,6 +55,7 @@ class Preferences {
     : start = from ?? dayOf(DateTime.now()),
       first = earliest ?? 0;
   bool monthly = false;
+  int? confirmedLimit, confirmedPeople;
   Set<int> absent = {}, repeat = {}, likes = {};
   Set<String> tools = {'Plaques', 'Cocotte-minute', 'Couscoussier'},
       excluded = {'Lactose', 'Arachides'};
@@ -76,10 +77,16 @@ class Preferences {
 
   Iterable<int> get active => slots.where((s) => !away(s));
   bool allows(int i) =>
+      i >= 0 &&
+      i < recipes.length &&
+      time >= 0 &&
+      time < durations.length &&
       tools.contains(recipes[i].tool) &&
       recipes[i].minutes <= durations[time] &&
-      recipes[i].tags.intersection(excluded).isEmpty;
+      !excluded.any((x) => recipes[i].tags.contains(nameFor(x)));
   Preferences copy() => Preferences()
+    ..confirmedLimit = confirmedLimit
+    ..confirmedPeople = confirmedPeople
     ..first = first
     ..people = people
     ..kind = kind
@@ -98,11 +105,23 @@ class Preferences {
 
 class Lot {
   final String uid;
-  String name, place, u;
+  String _name, place, u;
+  String get name => _name;
+  set name(String value) {
+    _name = nameFor(value);
+  }
+
+  String get productId =>
+      recipe == null ? ingredientId(name) : 'meal:${recipes[recipe!].key}';
+  bool purchased;
+  String? barcode;
+  CodeKind codeKind;
+  String? confirmation;
+  String get signature => '$productId|$u|$q|$paid';
   int q;
   int? bought, expiry, recipe, origin, paid;
   Lot(
-    this.name,
+    String name,
     this.q, {
     this.place = 'Frigo',
     String? measure,
@@ -112,9 +131,14 @@ class Lot {
     this.recipe,
     this.origin,
     this.paid,
-  }) : uid = uid ?? newId(),
+    this.codeKind = CodeKind.gtin,
+    this.barcode,
+    this.purchased = false,
+    this.confirmation,
+  }) : _name = nameFor(name),
+       uid = uid ?? newId(),
        bought = bought ?? dayOf(DateTime.now()),
-       u = measure ?? unit(name);
+       u = measure ?? unit(nameFor(name));
   Lot copy() => Lot(
     name,
     q,
@@ -126,6 +150,10 @@ class Lot {
     recipe: recipe,
     origin: origin,
     paid: paid,
+    barcode: barcode,
+    codeKind: codeKind,
+    purchased: purchased,
+    confirmation: confirmation,
   );
   bool valid(int d) => (expiry == null || expiry! >= d) && (bought ?? 0) <= d;
 }
@@ -149,13 +177,20 @@ class Meal {
     : uid = uid ?? newId();
   Recipe get recipe => recipes[id];
   Amounts get needs =>
-      done || reserved == n ? {} : recipe.ingredients(n - reserved);
+      done || reserved == n ? {} : recipe.requirements(n - reserved);
   int get cost => recipe.total(n - reserved);
 }
 
 typedef Plan = Map<int, Meal>;
 
-enum Outcome { applied, duplicate, invalid, insufficient, conflict }
+enum Outcome {
+  confirmationRequired,
+  applied,
+  duplicate,
+  invalid,
+  insufficient,
+  conflict,
+}
 
 enum SlotState { planned, finished, absent, missing, incompatible, past }
 
@@ -208,3 +243,20 @@ class BudgetPeriod {
   int get total => spent + remaining;
   int get margin => limit - total;
 }
+
+class Movement {
+  final String productId, lotId, name, kind, unit;
+  final int delta;
+  final int? day;
+  const Movement(
+    this.productId,
+    this.lotId,
+    this.name,
+    this.kind,
+    this.unit,
+    this.delta,
+    this.day,
+  );
+}
+
+enum CodeKind { gtin, code128, upce }

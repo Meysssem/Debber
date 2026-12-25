@@ -49,7 +49,7 @@ class DemoRepository implements Seed {
   ];
   @override
   Plan week() => {
-    for (int s = firstSlot(now); s < nextSunday(day) * 2; s++)
+    for (int s = firstSlot(now); s < nextSunday(firstSlot(now) ~/ 2) * 2; s++)
       s: Meal(
         const [0, 1, 6, 1, 2, 3, 5, 4, 7, 5, 6, 3, 2, 1][s - firstSlot(now)],
         s == firstSlot(now) ? 4 : 2,

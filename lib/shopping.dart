@@ -40,7 +40,7 @@ extension _Shopping on _HomeState {
                     k.total,
                   ),
                 ),
-                tag('Confiance moyenne'),
+                tag('Prix indicatifs'),
               ),
               gap(2),
               if (p.kind == 2)
@@ -50,6 +50,9 @@ extension _Shopping on _HomeState {
         ),
         color: green,
       ),
+      sub('Prix estimés du catalogue local · hors promotions.'),
+      if (k.canUndo)
+        link('Annuler le dernier mouvement', () => undoStock(k.revision)),
       tabs(['Par magasin', 'Par recette'], byRecipe ? 1 : 0, (i) {
         byRecipe = i == 1;
         refresh();
@@ -157,9 +160,19 @@ extension _Shopping on _HomeState {
       context,
       (c, _) => col([
         h('Partager la liste'),
-        txt(message),
+        SelectableText(message),
         btn('Copier la liste', () async {
-          await Clipboard.setData(ClipboardData(text: message));
+          try {
+            await Clipboard.setData(ClipboardData(text: message));
+          } catch (_) {
+            if (c.mounted) {
+              toast(
+                c,
+                'Copie impossible. Sélectionnez la liste pour la copier.',
+              );
+            }
+            return;
+          }
           if (c.mounted && mounted) {
             Navigator.pop(c);
             toast(context, 'Liste copiée');
@@ -266,6 +279,22 @@ extension _Shopping on _HomeState {
             () async {
               if (busy) return;
               busy = true;
+              for (final l in lines.where(
+                (l) => k.rules.pending(l, p.people),
+              )) {
+                if (!c.mounted ||
+                    !await confirm(
+                      c,
+                      'Valeur inhabituelle',
+                      k.rules.warning(l, p.people)!,
+                      'Confirmer cette valeur',
+                    )) {
+                  busy = false;
+                  return;
+                }
+                l.confirmation = l.signature;
+              }
+              if (!c.mounted) return;
               final outcome = k.purchase(lines, token);
               if (outcome != Outcome.applied && outcome != Outcome.duplicate) {
                 busy = false;
@@ -288,6 +317,36 @@ extension _Shopping on _HomeState {
     );
   }
 
+  Future<bool> checkSettings(BuildContext c, Preferences draft) async {
+    if (!Rules.settings(draft)) return false;
+    if (draft.people > k.rules.largeHousehold &&
+        draft.confirmedPeople != draft.people) {
+      if (!await confirm(
+            c,
+            'Grand foyer',
+            'Préparer ${draft.people} portions par repas ?',
+            'Confirmer le foyer',
+          ) ||
+          !c.mounted) {
+        return false;
+      }
+      draft.confirmedPeople = draft.people;
+    }
+    if (k.rules.highBudget(draft.limit, draft) &&
+        draft.confirmedLimit != draft.limit) {
+      if (!await confirm(
+        c,
+        'Budget inhabituel',
+        'Confirmez-vous le plafond de ${money(draft.limit)} ?',
+        'Confirmer ce budget',
+      )) {
+        return false;
+      }
+      draft.confirmedLimit = draft.limit;
+    }
+    return true;
+  }
+
   Future<Preferences?> editBudget(BuildContext c, Preferences pref) {
     final draft = pref.copy();
     return sheet<Preferences>(
@@ -297,10 +356,11 @@ extension _Shopping on _HomeState {
         budgetInput(draft, rebuild),
         if (draft.monthly)
           sub('Part indicative sur ces jours · ${money(draft.allowance)}'),
-        btn(
-          'Enregistrer',
-          draft.limit > 0 ? () => Navigator.pop(ctx, draft) : null,
-        ),
+        btn('Enregistrer', () async {
+          if (await checkSettings(ctx, draft) && ctx.mounted) {
+            Navigator.pop(ctx, draft);
+          }
+        }),
       ]),
     );
   }
@@ -341,10 +401,10 @@ extension _Shopping on _HomeState {
                 row(
                   txt('Total prévisionnel', 14),
                   tag(
-                    k.partial
-                        ? 'À compléter'
-                        : diff < 0
+                    diff < 0
                         ? 'Dépassé'
+                        : !k.reliable
+                        ? 'À compléter'
                         : 'Dans le budget',
                     white,
                   ),
@@ -384,6 +444,7 @@ extension _Shopping on _HomeState {
               end: txt('${money(k.currentBudget.remaining)}  ›'),
             ),
             if (diff < 0) btn('Adapter le planning', () => resolve(c, k.plan)),
+            reviewTile(),
             h('Période du budget', 21),
             tile(
               p.monthly ? 'Par mois' : 'Par semaine',
@@ -429,29 +490,7 @@ extension _Shopping on _HomeState {
         ))
           tile(
             e.name,
-            () {
-              int? v = e.paid;
-              sheet(
-                c,
-                (ctx, rebuild) => col([
-                  h('Prix payé · ${dateLabel(e.day)}', 24),
-                  field('Montant en DA', v?.toString() ?? '', (value) {
-                    v = value.isEmpty ? null : int.tryParse(value) ?? -1;
-                    rebuild();
-                  }, number: true),
-                  btn(
-                    'Enregistrer',
-                    (v ?? 0) < 0
-                        ? null
-                        : () {
-                            k.correctPrice(e, v);
-                            Navigator.pop(ctx);
-                            if (k.total > p.limit) resolve(c, k.plan);
-                          },
-                  ),
-                ]),
-              );
-            },
+            () => editPrice(c, e),
             detail:
                 '${dateLabel(e.day)} · ${e.paid == null ? "À compléter" : money(e.paid!)}',
             end: glyph('Pencil'),
@@ -467,7 +506,10 @@ extension _Shopping on _HomeState {
       tabs(['Semaine', 'Mois'], draft.monthly ? 1 : 0, (i) {
         if (draft.monthly == (i == 1)) return;
         final days = monthEnd(draft.start) - monthStart(draft.start) + 1;
-        draft.limit = (draft.limit * (i == 1 ? days / 7 : 7 / days)).round();
+        draft.limit = (draft.limit * (i == 1 ? days / 7 : 7 / days))
+            .round()
+            .clamp(1, Rules.maxMoney);
+        draft.confirmedLimit = null;
         draft.monthly = i == 1;
         rebuild();
       }),
@@ -495,18 +537,41 @@ extension _Shopping on _HomeState {
             final amount = await sheet<int>(
               context,
               (ctx, r) => col([
-                field('Budget en DA', '${draft.limit}', (v) {
-                  value = int.tryParse(v);
-                  r();
-                }, number: true),
+                field(
+                  'Budget en DA',
+                  '${draft.limit}',
+                  (v) {
+                    value = parseDA(v);
+                    r();
+                  },
+                  number: true,
+                  error: Rules.budget(value)
+                      ? null
+                      : 'Montant entier entre 1 et 100 000 000 DA.',
+                ),
                 btn(
                   'Valider',
-                  (value ?? 0) > 0 ? () => Navigator.pop(ctx, value) : null,
+                  Rules.budget(value)
+                      ? () async {
+                          final amount = value!;
+                          if (k.rules.highBudget(amount, draft) &&
+                              !await confirm(
+                                ctx,
+                                'Budget inhabituel',
+                                'Confirmez-vous ce plafond de ${money(amount)} ?',
+                                'Confirmer ce budget',
+                              )) {
+                            return;
+                          }
+                          if (ctx.mounted) Navigator.pop(ctx, amount);
+                        }
+                      : null,
                 ),
               ]),
             );
             if (amount != null) {
               draft.limit = amount;
+              draft.confirmedLimit = amount;
               rebuild();
             }
           }),

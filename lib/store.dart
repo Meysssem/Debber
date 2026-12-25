@@ -6,9 +6,12 @@ import 'catalog.dart';
 import 'domain.dart';
 import 'planner.dart';
 import 'demo.dart';
+import 'validation.dart';
+
 export 'domain.dart';
 export 'demo.dart';
 part 'snapshot.dart';
+part 'inventory.dart';
 
 class Kitchen extends ChangeNotifier {
   final Clock clock;
@@ -32,7 +35,12 @@ class Kitchen extends ChangeNotifier {
   final editedLines = <int, Set<String>>{};
   Set<String> get edited => editedLines.putIfAbsent(selected, () => {});
   void editCart(Lot value) {
-    if (!cart.containsKey(value.name)) return;
+    if (!cart.containsKey(value.name) ||
+        Rules.lotError(value, today) != null ||
+        rules.pending(value, prefs.people) ||
+        restricted(value.name, prefs)) {
+      return;
+    }
     cart[value.name] = value;
     edited.add(value.name);
     update();
@@ -47,7 +55,12 @@ class Kitchen extends ChangeNotifier {
   List<Lot> review = [];
   bool sampleReview = false;
   final operations = <String>{};
-  final movements = <(String, String, int)>[];
+  final movements = <Movement>[];
+  final Rules rules;
+  final associations = <String, Lot>{};
+  final legacy = <Lot>[];
+  VoidCallback? _undo;
+  int revision = 0;
   final ratings = <String, int>{};
   String inventory = 'Confirmé', language = 'Français';
   bool ramadan = false, demo = false;
@@ -58,19 +71,30 @@ class Kitchen extends ChangeNotifier {
   Kitchen({
     this.clock = DateTime.now,
     this.engine = const LocalPlanner(),
+    this.rules = const Rules(),
     Seed? source,
   }) {
     prefs = Preferences(from: today, earliest: earliest);
     if (source != null) {
       demo = true;
-      plan = source.week();
+      final initial = source.week();
+      if (initial.isNotEmpty) {
+        prefs.start = max(today, sunday(initial.keys.first ~/ 2));
+      }
+      plan = initial;
       stock = source.inventory();
       expenses = source.purchases();
+      for (final l in stock) {
+        record(l, 'Inventaire initial', l.q, day: l.bought);
+      }
     }
   }
   factory Kitchen.example({Clock clock = DateTime.now}) =>
       Kitchen(clock: clock, source: DemoRepository(clock()));
-  void update() {
+  void update({VoidCallback? undo}) {
+    _undo = undo;
+    revision++;
+
     if (checks.isNotEmpty || cart.isNotEmpty) {
       final amounts = needs;
       checks.retainAll(amounts.keys);
@@ -108,6 +132,40 @@ class Kitchen extends ChangeNotifier {
         ..sort();
   Iterable<int> get upcoming =>
       future.where((s) => state(s) == SlotState.planned);
+  int? get nextSlot {
+    final all = compatible(plan, prefs).keys.toList()..sort();
+    return all.firstOrNull;
+  }
+
+  void focusNext() {
+    final next = nextSlot;
+    final date = next == null ? today : next ~/ 2;
+    if (selected != sunday(date)) select(date);
+  }
+
+  bool get reliable =>
+      !partial &&
+      inventory != 'À compléter' &&
+      inventory != 'Partiel' &&
+      complete(plan, prefs) &&
+      (!prefs.monthly || monthCovered(currentBudget));
+  bool monthCovered(BudgetPeriod period) {
+    for (
+      int slot = max(earliest, period.from * 2);
+      slot < (period.to + 1) * 2;
+      slot++
+    ) {
+      if (prefs.away(slot) || prefs.mode != 2 && prefs.mode != slot % 2) {
+        continue;
+      }
+      final meal = weeks[sunday(slot ~/ 2)]?[slot];
+      if (meal == null || !meal.done && !prefs.allows(meal.id)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   int get covered => prefs.active
       .where((s) => [SlotState.planned, SlotState.finished].contains(state(s)))
       .length;
@@ -115,9 +173,33 @@ class Kitchen extends ChangeNotifier {
     recipes.length,
     (i) => i,
   ).where((p ?? prefs).allows).toList();
+  // Même projection lors de la simulation et à l'enregistrement. L'historique
+  // et les portions personnalisées restent intacts si le foyer ne change pas.
+  Plan project(Plan original, Preferences p) {
+    final result = <int, Meal>{};
+    for (final e in original.entries) {
+      final s = e.key, m = e.value;
+      if (m.done || s < earliest) {
+        result[s] = m;
+        continue;
+      }
+      if (p.away(s) || p.mode != 2 && s % 2 != p.mode) continue;
+      result[s] = p.people == prefs.people || m.n == p.people
+          ? m
+          : Meal(
+              m.id,
+              p.people,
+              leftover: m.leftover,
+              reserved: min(m.reserved, p.people),
+              uid: '${m.uid}:${p.people}',
+            );
+    }
+    return result;
+  }
+
   Plan timeline(Plan replacement, Preferences p) => {
     for (final e in weeks.entries)
-      if (e.key != sunday(p.start)) ...e.value,
+      if (e.key != sunday(p.start)) ...project(e.value, p),
     ...replacement,
   }..removeWhere((s, m) => s < earliest || m.done);
   Plan compatible(Plan week, Preferences p) =>
@@ -138,7 +220,11 @@ class Kitchen extends ChangeNotifier {
   Map<int, Amounts> allocate(Plan week, [Preferences? pref]) {
     final p = pref ?? prefs;
     final result = StockAllocator(stock).allocate(compatible(week, p));
-    return result..removeWhere((s, _) => sunday(s ~/ 2) != sunday(p.start));
+    return {
+      for (final e in result.entries)
+        if (sunday(e.key ~/ 2) == sunday(p.start))
+          e.key: displayAmounts(e.value),
+    };
   }
 
   int usedFrom(Lot lot, int slot, Meal proposed) {
@@ -154,8 +240,10 @@ class Kitchen extends ChangeNotifier {
 
   Amounts shopping(Plan week, [Preferences? pref]) =>
       aggregate(allocate(week, pref).values);
-  Amounts shortageFor(int id, int people) => aggregate(
-    StockAllocator(stock).allocate({today * 2: Meal(id, people)}).values,
+  Amounts shortageFor(int id, int people) => displayAmounts(
+    aggregate(
+      StockAllocator(stock).allocate({today * 2: Meal(id, people)}).values,
+    ),
   );
   Amounts get needs => shopping(plan);
   int estimate(Amounts list) =>
@@ -210,10 +298,25 @@ class Kitchen extends ChangeNotifier {
           ) &&
       valid(week, p);
   bool valid(Plan week, Preferences p) {
+    if (!Rules.settings(p) ||
+        week.entries.any(
+          (e) =>
+              sunday(e.key ~/ 2) != sunday(p.start) ||
+              !Rules.people(e.value.n) ||
+              e.value.id < 0 ||
+              e.value.id >= recipes.length,
+        )) {
+      return false;
+    }
     final original = weeks[sunday(p.start)] ?? {};
     for (final e in original.entries) {
       if ((e.value.done || e.key < earliest) &&
           week[e.key]?.uid != e.value.uid) {
+        return false;
+      }
+    }
+    for (final e in week.entries) {
+      if ((e.key < earliest || e.value.done) && original[e.key] != e.value) {
         return false;
       }
     }
@@ -222,7 +325,9 @@ class Kitchen extends ChangeNotifier {
       final m = e.value, l = m.leftover;
       if (m.n <= 0 || m.reserved < 0 || m.reserved > m.n) return false;
       if (sunday(e.key ~/ 2) == sunday(p.start) &&
-          (p.away(e.key) || !p.allows(m.id) && original[e.key]?.uid != m.uid)) {
+          (p.away(e.key) ||
+              p.mode != 2 && e.key % 2 != p.mode ||
+              !p.allows(m.id) && original[e.key] != m)) {
         return false;
       }
       if (l == null) {
@@ -230,6 +335,8 @@ class Kitchen extends ChangeNotifier {
         continue;
       }
       if (!stock.contains(l) ||
+          l.expiry == null ||
+          m.reserved <= 0 ||
           l.recipe != m.id ||
           !l.valid(e.key ~/ 2) ||
           e.key <= (l.origin ?? -1)) {
@@ -264,12 +371,13 @@ class Kitchen extends ChangeNotifier {
 
   Outcome apply(Plan week, Preferences p) {
     if (!valid(week, p)) return Outcome.conflict;
+    if (rules.highBudget(p.limit, p) && p.confirmedLimit != p.limit ||
+        p.people > rules.largeHousehold && p.people != p.confirmedPeople) {
+      return Outcome.confirmationRequired;
+    }
+    weeks.updateAll((_, w) => project(w, p));
     prefs = p;
     plan = week;
-    // Les récurrences concernent aussi les semaines déjà préparées.
-    for (final w in weeks.values) {
-      w.removeWhere((s, m) => s >= earliest && !m.done && p.away(s));
-    }
     sessions.removeWhere(
       (key, d) =>
           d.slot != null && weeks[sunday(d.slot! ~/ 2)]?[d.slot]?.uid != key,
@@ -279,6 +387,8 @@ class Kitchen extends ChangeNotifier {
   }
 
   void check(String name) {
+    name = nameFor(name);
+    if (!needs.containsKey(name)) return;
     if (!checks.add(name)) {
       checks.remove(name);
     } else {
@@ -296,82 +406,6 @@ class Kitchen extends ChangeNotifier {
     update();
   }
 
-  void correctPrice(Expense e, int? paid) {
-    if (expenses.contains(e) && (paid == null || paid >= 0)) {
-      e.paid = paid;
-      update();
-    }
-  }
-
-  Outcome purchase(List<Lot> lines, String token) =>
-      addStock(lines, token, purchase: true);
-  Outcome addStock(
-    List<Lot> lines,
-    String token, {
-    bool purchase = false,
-    bool fromReview = false,
-  }) {
-    if (operations.contains(token)) return Outcome.duplicate;
-    if (lines.isEmpty ||
-        lines.map((l) => l.uid).toSet().length != lines.length ||
-        lines.any(
-          (l) =>
-              l.q <= 0 ||
-              l.name.trim().isEmpty ||
-              (l.paid ?? 0) < 0 ||
-              (l.bought ?? today) > today ||
-              (l.expiry ?? 1 << 30) < (l.bought ?? today) ||
-              stock.any((item) => item.uid == l.uid),
-        )) {
-      return Outcome.invalid;
-    }
-    operations.add(token);
-    for (final l in lines) {
-      stock.add(l.copy());
-      if (purchase || l.paid != null) {
-        expenses.add(Expense(l.name, l.paid, l.bought ?? today));
-      }
-      if (purchase) {
-        checks.remove(l.name);
-        cart.remove(l.name);
-        edited.remove(l.name);
-      }
-    }
-    if (purchase) purchaseIds.remove(selected);
-    if (fromReview) {
-      review = [];
-      sampleReview = false;
-    }
-    update();
-    return Outcome.applied;
-  }
-
-  bool adjust(Lot original, Lot replacement, String action) {
-    if (!stock.contains(original) ||
-        replacement.uid != original.uid ||
-        replacement.name.trim().isEmpty ||
-        (replacement.bought ?? today) > today ||
-        (replacement.expiry ?? 1 << 30) < (replacement.bought ?? today) ||
-        replacement.q < reserved(original) ||
-        replacement.q < 0 ||
-        timeline(plan, prefs).entries.any(
-          (e) => e.value.leftover == original && !replacement.valid(e.key ~/ 2),
-        )) {
-      return false;
-    }
-    movements.add((original.name, action, replacement.q - original.q));
-    original
-      ..name = replacement.name
-      ..q = replacement.q
-      ..u = replacement.u
-      ..place = replacement.place
-      ..bought = replacement.bought
-      ..expiry = replacement.expiry;
-    if (original.q == 0) stock.remove(original);
-    update();
-    return true;
-  }
-
   Outcome cook(
     String token,
     int? slot,
@@ -380,6 +414,7 @@ class Kitchen extends ChangeNotifier {
     int? recipe,
   }) {
     if (operations.contains(token)) return Outcome.duplicate;
+    if (token.trim().isEmpty) return Outcome.invalid;
     final m = plan[slot];
     final id = recipe ?? m?.id;
     if (id == null ||
@@ -390,25 +425,56 @@ class Kitchen extends ChangeNotifier {
     }
     final l = m?.leftover;
     final n = prepared ?? m?.n ?? prefs.people;
+    final cooking = n - (m?.reserved ?? 0);
+    if (m != null &&
+        (m.reserved < 0 ||
+            m.reserved > m.n ||
+            (m.reserved > 0) != (l != null) ||
+            l != null &&
+                (l.recipe != id ||
+                    !l.valid(slot! ~/ 2) ||
+                    reserved(l) > l.q))) {
+      return Outcome.conflict;
+    }
+    if (!Rules.people(n) ||
+        cooking == 0 && used.values.any((q) => q != 0) ||
+        cooking > 0 && !used.values.any((q) => q > 0)) {
+      return Outcome.invalid;
+    }
+    final expected = recipes[id].ingredients(cooking);
     if (n < 1 ||
         n < (m?.reserved ?? 0) ||
         used.entries.any(
-          (e) => e.value < 0 || !recipes[id].base.containsKey(e.key),
+          (e) =>
+              e.value < 0 ||
+              !expected.containsKey(e.key) ||
+              e.value > expected[e.key]! * 5,
         )) {
       return Outcome.invalid;
     }
+    if (cooking > 0 &&
+        !used.entries.any((e) => e.value * 10 >= expected[e.key]!)) {
+      return Outcome.invalid;
+    }
     if (l != null &&
-        (!l.valid(today) || l.q < m!.reserved || !stock.contains(l))) {
+        (l.expiry == null ||
+            !l.valid(today) ||
+            l.q < m!.reserved ||
+            !stock.contains(l))) {
       return Outcome.insufficient;
     }
     if (used.entries.any((e) => e.value > available(e.key))) {
       return Outcome.insufficient;
     }
     operations.add(token);
-    if (l != null) l.q -= m!.reserved;
+    if (l != null) {
+      record(l, 'Restes consommés', -m!.reserved);
+      l.q -= m.reserved;
+    }
     used.forEach((k, q) {
       for (final l in lots(k, today)) {
         final take = min(q, l.q);
+        if (take > 0) record(l, 'Cuisson · ${recipes[id].name}', -take);
         l.q -= take;
         q -= take;
         if (q == 0) break;
@@ -443,6 +509,10 @@ class Kitchen extends ChangeNotifier {
     final session = cooked[token];
     if (ratings.containsKey(token)) return Outcome.duplicate;
     if (session == null ||
+        !places.contains(place) ||
+        rating < 0 ||
+        rating > 3 ||
+        expiry != null && expiry > dayOf(DateTime(2200)) ||
         session.recipe != id ||
         session.slot != origin ||
         n < 0 ||
@@ -465,6 +535,7 @@ class Kitchen extends ChangeNotifier {
         ),
       );
     }
+    if (n > 0) record(stock.last, 'Restes préparés', n, day: session.day);
     if (rating > 1) prefs.likes.add(id);
     if (rating == 1) prefs.likes.remove(id);
     sessions.removeWhere((_, s) => s.token == token);

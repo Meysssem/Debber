@@ -9,10 +9,11 @@ extension _Cooking on _HomeState {
       (c) => StatefulBuilder(
         builder: (c, set) {
           final list = k.choices().where(
-            (i) => [
-              recipes[i].name,
-              ...recipes[i].base.keys,
-            ].any((v) => v.toLowerCase().contains(query.toLowerCase())),
+            (i) => [recipes[i].name, ...recipes[i].base.keys].any(
+              (v) =>
+                  normalized(v).contains(normalized(query)) ||
+                  ingredientId(v) == ingredientId(query),
+            ),
           );
           final options = {for (final i in list) i: k.shortageFor(i, n)}
             ..removeWhere((i, m) => tonight && k.estimate(m) > extra);
@@ -26,9 +27,12 @@ extension _Cooking on _HomeState {
                 runSpacing: 6,
                 children: [
                   for (final l in k.stock.where(
-                    (l) => l.valid(today) && l.recipe == null,
+                    (l) =>
+                        l.valid(today) &&
+                        l.recipe == null &&
+                        !restricted(l.name, p),
                   ))
-                    tag(l.name),
+                    tag(customLot(l) ? '${l.name} · à vérifier' : l.name),
                 ],
               ),
               h('Budget en plus', 19),
@@ -96,7 +100,7 @@ extension _Cooking on _HomeState {
       toast(c, 'Vérifiez la quantité et les dates.');
       return;
     }
-    if (await saved(c) && c.mounted && l.paid != null && k.total > p.limit) {
+    if (await saved(c) && c.mounted && l.purchased && k.total > p.limit) {
       await resolve(c, k.plan);
     }
   }
@@ -112,6 +116,7 @@ extension _Cooking on _HomeState {
     }
     if (!p.allows(id) && draft.stage < 4) draft.stage = 0;
     final token = draft.token, used = draft.used;
+    final errors = <String, String>{};
     bool shortage = false, busy = false;
     if (draft.stage > 0) {
       k.sessions[key] = draft;
@@ -137,6 +142,11 @@ extension _Cooking on _HomeState {
           final ingredients = count <= 0
               ? <String, int>{}
               : r.ingredients(count);
+          if (stage == 3) {
+            for (final e in ingredients.entries) {
+              used.putIfAbsent(e.key, () => e.value);
+            }
+          }
           final steps = instructions[id];
           final current = steps[index];
           final timer =
@@ -294,7 +304,11 @@ extension _Cooking on _HomeState {
                               ? tag('$n portions')
                               : counter(
                                   n,
-                                  (v) => set(() => draft.n = v),
+                                  (v) => set(() {
+                                    draft.n = v;
+                                    used.clear();
+                                    errors.clear();
+                                  }),
                                   low: max(1, m?.reserved ?? 0),
                                 ),
                         ),
@@ -509,9 +523,25 @@ extension _Cooking on _HomeState {
                   field(
                     '${e.key} (${unit(e.key)})',
                     '${used[e.key]}',
-                    (v) => set(() => used[e.key] = int.tryParse(v) ?? -1),
+                    (v) => set(() {
+                      final q = parseQuantity(v, unit(e.key));
+                      if ((q == 0 && v.trim() != '0') || q > e.value * 5) {
+                        errors[e.key] =
+                            'Indiquez de 0 à ${e.value * 5} ${unit(e.key)} pour $count portions.';
+                      } else {
+                        used[e.key] = q;
+                        errors.remove(e.key);
+                      }
+                    }),
+                    error: errors[e.key],
                     number: true,
                     key: ValueKey(e.key),
+                  ),
+                if (count > 0 && !used.values.any((q) => q > 0))
+                  txt(
+                    'Indiquez les quantités réellement utilisées pour $count portions.',
+                    14,
+                    red,
                   ),
                 if (shortage) ...[
                   box(
@@ -578,7 +608,11 @@ extension _Cooking on _HomeState {
                     change(3);
                     return;
                   }
-                  if (used.values.any((q) => q < 0)) {
+                  if (count > 0 && !used.values.any((q) => q > 0)) {
+                    toast(c, 'Indiquez au moins un ingrédient utilisé.');
+                    return;
+                  }
+                  if (errors.isNotEmpty) {
                     toast(c, 'Quantité invalide');
                     return;
                   }
@@ -595,7 +629,14 @@ extension _Cooking on _HomeState {
                       result != Outcome.duplicate) {
                     busy = false;
                     set(() => shortage = result == Outcome.insufficient);
-                    if (!shortage) toast(c, 'Repas modifié ou incompatible.');
+                    if (!shortage) {
+                      toast(
+                        c,
+                        result == Outcome.invalid
+                            ? 'Les quantités ne correspondent pas aux portions à préparer.'
+                            : 'Repas modifié ou incompatible.',
+                      );
+                    }
                     return;
                   }
                   if (result == Outcome.duplicate) session.save();

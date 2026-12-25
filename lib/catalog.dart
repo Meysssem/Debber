@@ -1,3 +1,5 @@
+part 'ingredients.dart';
+
 const days = [
   'Dimanche',
   'Lundi',
@@ -89,13 +91,15 @@ const products = <String, (int, int)>{
   'Lait': (4, 120),
   'Penne rigate': (3, 240),
 };
-String unit(String name) => switch (name) {
+String unit(String name) => switch (byId[name]?.name ?? name) {
   'Œufs' => 'pièces',
   'Huile' || 'Lait' => 'ml',
   _ => 'g',
 };
 int price(String name, int q) =>
-    ((products[name]?.$2 ?? 0) * q / (unit(name) == 'pièces' ? 1 : 1000))
+    ((products[byId[name]?.name ?? name]?.$2 ?? 0) *
+            q /
+            (unit(name) == 'pièces' ? 1 : 1000))
         .round();
 String qty(int q, String u) => q >= 1000 && (u == 'g' || u == 'ml')
     ? '${(q / 1000).toString().replaceAll(RegExp(r'\.0$'), '').replaceAll('.', ',')} ${u == 'g' ? 'kg' : 'L'}'
@@ -126,22 +130,17 @@ class Recipe {
   Amounts ingredients(int portions) =>
       base.map((k, v) => MapEntry(k, (v * portions / 2).ceil()));
   int total(int portions) => (cost * portions / 2).round();
-  Set<String> get tags => {
-    ...base.keys,
-    if (base.containsKey('Agneau') || base.containsKey('Poulet')) ...[
-      'Végétarien',
-      'Végétalien',
-    ],
-    if (base.containsKey('Œufs') || base.containsKey('Rechta')) ...[
-      'Végétalien',
-      'Œufs',
-    ],
-    if (base.keys.any(['Frik', 'Macaroni', 'Semoule', 'Rechta'].contains))
-      'Gluten',
-    if (base.keys.any(['Tomates', 'Oignons', 'Carottes'].contains)) 'Fructose',
-  };
+  Set<String> get tags => _tags[key]!;
+  Amounts requirements(int portions) =>
+      ingredients(portions).map((k, v) => MapEntry(ingredientId(k), v));
 }
 
+final _tags = {
+  for (final r in recipes)
+    r.key: Set<String>.unmodifiable({
+      for (final name in r.base.keys) ...ingredientFor(name)!.tags,
+    }),
+};
 const recipes = [
   Recipe(
     'chorba-frik',

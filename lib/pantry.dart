@@ -2,48 +2,78 @@ part of 'main.dart';
 
 extension _Pantry on _HomeState {
   Widget pantry() {
-    final list =
-        k.stock
-            .where(
-              (l) =>
-                  category == 0 ||
-                  category ==
-                      (l.recipe != null ? 6 : products[l.name]?.$1 ?? 3),
-            )
-            .toList()
-          ..sort(
-            (a, b) => (a.expiry ?? 1 << 30).compareTo(b.expiry ?? 1 << 30),
-          );
-    final expired = list.where((l) => (l.expiry ?? today) < today).toList();
-    final fast = list.where(urgent.contains).toList();
+    final map = k.groupsFor(
+      query: stockQuery,
+      category: category,
+      location: location,
+      urgency: urgency,
+    );
+    final count = map.values.fold<int>(0, (sum, group) => sum + group.length);
+    final filtering = urgency + location > 0;
+    final revision = k.revision;
     return col([
       row(h('Mon garde-manger', 27), circle('Plus', () => addMenu(context, k))),
-      sub('${list.length} produits'),
+      row(
+        sub('${map.length} produits'),
+        swap(txt('$count lots', 14, green), count),
+      ),
+      row(
+        field('Rechercher un aliment', stockQuery, (v) {
+          stockQuery = v;
+          refresh();
+        }, key: ValueKey(filterEpoch)),
+        btn(
+          'Filtres',
+          filterStock,
+          small: true,
+          color: filtering ? green : butter,
+        ),
+      ),
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
-          spacing: 7,
+          spacing: 6,
           children: [
-            for (int i = 0; i < categories.length; i++)
+            for (final e in categories.indexed)
               btn(
-                categories[i],
+                e.$2,
                 () {
-                  category = i;
+                  category = e.$1;
                   refresh();
                 },
-                color: category == i ? green : white,
+                color: category == e.$1 ? green : white,
                 small: true,
               ),
           ],
         ),
       ),
+      if (filtering)
+        row(
+          txt(
+            '${['Tous les lieux', ...places][location]} · ${priorities[urgency]}',
+            14,
+          ),
+          link('Effacer', () {
+            clearFilters();
+            refresh();
+          }),
+        ),
+      if (k.canUndo)
+        box(
+          row(
+            txt('Stock mis à jour'),
+            link('Annuler', () => undoStock(revision)),
+          ),
+          color: lime,
+          pad: 10,
+        ),
       if (k.review.isNotEmpty)
         tile(
           'Reprendre les produits à vérifier',
           () => addMenu(context, k, mode: 6),
           detail: '${k.review.length} lignes en attente',
         ),
-      if (k.inventory != 'Confirmé')
+      if (k.inventory != 'Confirmé' && k.inventory != 'Vide')
         tile('Inventaire · ${k.inventory}', () async {
           if (await confirm(
             context,
@@ -54,92 +84,216 @@ extension _Pantry on _HomeState {
             k.update();
           }
         }, detail: 'Marquer comme complet'),
-      if (list.isEmpty)
+      if (map.isEmpty)
         tile(
-          'Aucun produit',
-          () => addMenu(context, k),
-          detail: 'Ajouter un produit',
+          k.stock.isEmpty ? 'Aucun produit' : 'Aucun résultat',
+          () {
+            if (k.stock.isEmpty) {
+              addMenu(context, k);
+            } else {
+              clearFilters();
+              refresh();
+            }
+          },
+          detail: k.stock.isEmpty
+              ? 'Ajouter un produit'
+              : 'Effacer la recherche et les filtres',
         ),
-      for (final group in [
-        expired,
-        fast,
-        list.where(
-          (l) => !expired.contains(l) && !fast.contains(l) && l.recipe == null,
-        ),
-        list.where((l) => l.recipe != null && !expired.contains(l)),
-      ])
-        if (group.isNotEmpty) ...[
-          gap(0),
-          group == expired
-              ? h("Périmés · hors planning", 20, red)
-              : group == fast
-              ? Row(
-                  children: [
-                    glyph('TriangleAlert', 20, red),
-                    gap(8),
-                    h('À consommer vite', 21),
-                  ],
-                )
-              : h(
-                  group.first.recipe != null ? 'Restes' : 'Les autres produits',
-                  21,
-                ),
-          for (final l in group)
-            box(
-              Row(
-                children: [
-                  product(l.name, 60),
-                  gap(),
-                  Expanded(
-                    child: col([
-                      row(
-                        h(l.name, 17),
-                        swap(txt(qty(l.q, l.u), 13, green, 700), l.q),
-                      ),
-                      sub(
-                        '${l.place}${l.bought == null ? "" : " · ${l.recipe == null ? "Acheté" : "Préparé"} le ${dateLabel(l.bought!, year: true)}"}',
-                      ),
-                      if (l.expiry != null)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: tag(
-                            l.expiry! > today + 2
-                                ? 'Jusqu’au ${dateLabel(l.expiry!, year: true)}'
-                                : l.expiry! >= today
-                                ? 'Expire dans ${l.expiry! - today} j'
-                                : 'Périmé le ${dateLabel(l.expiry!)}',
-                            l.expiry! > today + 2 ? lime : peach,
-                            l.expiry! > today + 2 ? ink : red,
-                          ),
-                        ),
-                      if (l.recipe != null)
-                        txt(
-                          '${k.reserved(l)} réservées · ${l.q - k.reserved(l)} disponibles',
-                          13,
-                        ),
-                    ], 5),
-                  ),
-                ],
-              ),
-              shadow: true,
-              pad: 12,
-              on: () => lotDetails(l),
-            ),
+      for (final rank in [0, 1, 2, 3])
+        if (map.values.any((g) => groupRank(g) == rank)) ...[
+          h(
+            [
+              'Périmés · hors planning',
+              'À consommer vite',
+              'Les autres produits',
+              'Restes',
+            ][rank],
+            21,
+            rank == 0 ? red : ink,
+          ),
+          for (final group in map.values.where((g) => groupRank(g) == rank))
+            stockCard(group),
         ],
+      reviewTile(),
+      if (k.associations.isNotEmpty)
+        tile(
+          'Mes codes-barres',
+          manageCodes,
+          start: glyph('ScanBarcode'),
+          detail: '${k.associations.length} associations locales',
+        ),
       if (k.movements.isNotEmpty)
-        link(
-          'Historique des mouvements',
-          () => sheet(
-            context,
-            (ctx, _) => col([
-              h('Mouvements', 24),
-              for (final m in k.movements.reversed)
-                txt('${m.$1} · ${m.$2} · ${m.$3} ${unit(m.$1)}'),
-            ]),
+        tile('Historique des mouvements', history, start: glyph('Clock3')),
+      btn('Adapter le planning', () => proposal(context), color: lime),
+    ], 10);
+  }
+
+  int groupRank(List<Lot> group) {
+    final valid = group.where((l) => l.valid(today));
+    if (valid.isEmpty) return 0;
+    if ((valid.first.expiry ?? 1 << 30) <= today + 2) return 1;
+    return group.first.recipe == null ? 2 : 3;
+  }
+
+  Widget stockCard(List<Lot> group) {
+    final l = group.first, good = group.where((e) => e.valid(today));
+    final total = good.fold<int>(0, (n, e) => n + e.q - k.reserved(e));
+    final expiry = good.firstOrNull?.expiry;
+    final bad = group.length - good.length;
+    return box(
+      Row(
+        children: [
+          product(l.name, 54),
+          gap(),
+          Expanded(
+            child: col([
+              row(
+                h(l.name, 18),
+                swap(txt(qty(total, l.u), 14, green, 700), total),
+              ),
+              sub(
+                group.length > 1
+                    ? '${group.length} lots · ${group.map((e) => e.place).toSet().join(" · ")}'
+                    : l.place,
+              ),
+              if (bad > 0) txt('$bad lot(s) périmé(s) · hors total', 13, red),
+              if (groupRank(group) == 1)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: tag(
+                    expiry == today
+                        ? 'Expire aujourd’hui'
+                        : 'Expire dans ${expiry! - today} j',
+                    peach,
+                    red,
+                  ),
+                )
+              else if (expiry != null)
+                sub('Jusqu’au ${dateLabel(expiry)}')
+              else if (good.isNotEmpty)
+                sub('Conservation à préciser'),
+              if (l.recipe != null)
+                sub(
+                  '${good.fold<int>(0, (n, e) => n + k.reserved(e))} portions réservées',
+                ),
+              if (l.recipe == null
+                  ? restricted(l.name, p)
+                  : !p.allows(l.recipe!))
+                txt('Restriction du foyer', 13, red)
+              else if (customLot(l))
+                txt('Composition à vérifier', 13, muted),
+            ], 4),
+          ),
+          glyph('ChevronRight', 16),
+        ],
+      ),
+      on: () async {
+        if (group.length == 1) {
+          await lotDetails(l);
+          return;
+        }
+        final picked = await sheet<Lot>(
+          context,
+          (ctx, _) => col([
+            h(l.name),
+            txt('${qty(total, l.u)} disponibles'),
+            for (final item in group)
+              tile(
+                '${qty(item.q, item.u)} · ${item.place}',
+                () => Navigator.pop(ctx, item),
+                detail: lotDates(item),
+                color: item.valid(today) ? white : peach,
+              ),
+          ]),
+        );
+        if (mounted && picked != null) await lotDetails(picked);
+      },
+      shadow: true,
+      pad: 12,
+    );
+  }
+
+  String lotDates(Lot l) =>
+      '${l.recipe == null ? "Acheté" : "Préparé"} le ${dateLabel(l.bought!, year: true)}\n${l.expiry == null ? "Conservation à préciser" : "${l.valid(today) ? "Jusqu’au" : "Périmé le"} ${dateLabel(l.expiry!, year: true)}"}';
+  static const priorities = [
+    'Toutes les dates',
+    'À consommer vite',
+    'Périmés',
+    'Restes',
+    'Sans date',
+    'Frais',
+  ];
+  void filterStock() => sheet(
+    context,
+    (c, rebuild) => col([
+      h('Filtrer le stock', 24),
+      for (final entry in [
+        ('Emplacement', ['Tous les lieux', ...places]),
+        ('Conservation', priorities),
+      ]) ...[
+        h(entry.$1, 19),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final e in entry.$2.indexed)
+              btn(
+                e.$2,
+                () {
+                  if (entry.$1 == 'Emplacement') {
+                    location = e.$1;
+                  } else {
+                    urgency = e.$1;
+                  }
+                  rebuild();
+                  refresh();
+                },
+                small: true,
+                color: (entry.$1 == 'Emplacement' ? location : urgency) == e.$1
+                    ? green
+                    : white,
+              ),
+          ],
+        ),
+      ],
+      btn('Voir les produits', () => Navigator.pop(c)),
+      link('Réinitialiser', () {
+        clearFilters();
+        refresh();
+        Navigator.pop(c);
+      }),
+    ]),
+  );
+  void history() => push(
+    context,
+    (ctx) => page([
+      for (final m in k.movements.reversed)
+        box(
+          row(
+            col([
+              txt(m.name),
+              sub(m.kind),
+              sub(
+                m.day == null
+                    ? 'Ancien mouvement · date inconnue'
+                    : dateLabel(m.day!, year: true),
+              ),
+            ], 3),
+            txt(
+              '${m.delta > 0 ? "+" : ""}${m.delta} ${m.unit}',
+              14,
+              m.delta < 0 ? red : green,
+            ),
           ),
         ),
-      btn('Adapter le planning', () => proposal(context), color: lime),
-    ]);
+    ], top: header(ctx, 'Mouvements')),
+  );
+  void undoStock(int revision) {
+    if (!k.undo(revision)) {
+      toast(context, 'Une autre action a modifié le stock.');
+      return;
+    }
+    toast(context, 'Modification annulée');
   }
 
   Future<void> lotDetails(Lot l) async {
@@ -148,12 +302,16 @@ extension _Pantry on _HomeState {
       (c, _) => col([
         row(h(l.name), product(l.name, 62)),
         txt('${qty(l.q, l.u)} · ${l.place}'),
+        sub(lotDates(l)),
         if (l.recipe != null)
           sub(
             'Préparé le ${dateLabel(l.bought!)} · ${k.reserved(l)} portions réservées',
           ),
         if (l.origin != null) sub('Origine · ${slotName(l.origin!)}'),
-        if (l.recipe != null && l.valid(today) && l.q > k.reserved(l))
+        if (l.recipe != null &&
+            p.allows(l.recipe!) &&
+            l.valid(today) &&
+            l.q > k.reserved(l))
           btn('Réserver les restes', () => Navigator.pop(c, 'Réserver')),
         for (final s in [
           'Corriger le lot',
@@ -184,21 +342,35 @@ extension _Pantry on _HomeState {
       draft.q = 0;
     } else {
       int amount = 0;
+      bool touched = false;
       String why = '';
       final result = await sheet<String>(
         context,
         (c, rebuild) => col([
           h(action),
           sub('Solde · ${qty(l.q, l.u)}'),
-          field('Quantité (${l.u})', '', (v) {
-            amount = int.tryParse(v) ?? 0;
-            rebuild();
-          }, number: true),
+          field(
+            'Quantité (${l.u})',
+            '',
+            (v) {
+              touched = true;
+              amount = parseQuantity(v, l.u);
+              rebuild();
+            },
+            number: true,
+            error: touched && amount == 0
+                ? 'Saisissez un nombre entier positif.'
+                : amount > l.q - k.reserved(l)
+                ? 'Solde disponible insuffisant.'
+                : null,
+          ),
           field('Motif facultatif', '', (v) => why = v),
-          if (amount > l.q) txt('Solde insuffisant', 14, red),
+
           btn(
             'Confirmer',
-            amount <= 0 || amount > l.q ? null : () => Navigator.pop(c, why),
+            amount <= 0 || amount > l.q - k.reserved(l)
+                ? null
+                : () => Navigator.pop(c, why),
           ),
         ]),
       );
@@ -232,7 +404,27 @@ extension _Pantry on _HomeState {
     }
   }
 
-  void reserve(Lot l) {
+  Future<void> reserve(Lot l) async {
+    if (l.expiry == null) {
+      if (!await confirm(
+            context,
+            'Conservation à préciser',
+            'Avant de réserver ces restes, choisissez leur date limite.',
+            'Choisir une date',
+          ) ||
+          !mounted) {
+        return;
+      }
+      final d = await date(context, today, expiry: true);
+      if (!mounted || d == null) return;
+      if (d < today ||
+          !k.adjust(l, l.copy()..expiry = d, 'Date de conservation')) {
+        toast(context, 'Ces restes ne sont plus disponibles.');
+        return;
+      }
+    }
+    if (!l.valid(today) || !k.stock.contains(l)) return;
+
     final free = l.q - k.reserved(l);
     final slots = k.future
         .where(
@@ -266,167 +458,17 @@ extension _Pantry on _HomeState {
   Future<int?> date(BuildContext c, int initial, {bool expiry = false}) async {
     final selected = await showDatePicker(
       context: c,
-      initialDate: civil(initial),
+      initialDate: civil(
+        initial.clamp(
+          dayOf(DateTime(1900)),
+          expiry ? dayOf(DateTime(2200)) : today,
+        ),
+      ),
       currentDate: civil(today),
       firstDate: DateTime(1900),
       lastDate: expiry ? DateTime(2200) : civil(today),
       locale: const Locale('fr'),
     );
     return selected == null ? null : dayOf(selected);
-  }
-
-  Future<bool> editLot(
-    BuildContext c,
-    Lot l, {
-    bool payment = false,
-    bool correction = false,
-    Preferences? prefs,
-    bool manual = false,
-  }) async {
-    String label = l.name, display = l.u;
-    bool validPrice = true;
-    int revision = 0;
-    final result = await sheet<bool>(c, (ctx, rebuild) {
-      final danger = restricted(l.name, prefs ?? p);
-      final invalid = l.expiry != null && l.expiry! < (l.bought ?? 1);
-      return col([
-        h(
-          payment
-              ? 'Modifier un achat'
-              : correction
-              ? 'Corriger le lot'
-              : manual
-              ? 'Ajouter un produit'
-              : 'Produit trouvé',
-          25,
-        ),
-        if (!payment && l.recipe == null)
-          field('Nom du produit', label, (v) {
-            label = v.trim();
-            l.name = products.keys.firstWhere(
-              (n) => n.toLowerCase() == label.toLowerCase(),
-              orElse: () => label,
-            );
-            if (l.u != unit(l.name)) {
-              l.u = unit(l.name);
-              display = l.u;
-              revision++;
-            }
-            rebuild();
-          })
-        else
-          row(h(l.name, 21), product(l.name, 65)),
-        if (danger && l.recipe == null)
-          box(
-            txt(
-              'Restriction identifiée · produit incompatible. Choisissez un autre produit.',
-              14,
-              red,
-            ),
-            color: peach,
-          )
-        else if (!products.containsKey(l.name) && l.recipe == null)
-          sub('Composition inconnue · vérifiez les allergènes.'),
-        if (unitsFor(l.name, l.u).length > 1)
-          tabs(unitsFor(l.name, l.u), unitsFor(l.name, l.u).indexOf(display), (
-            i,
-          ) {
-            final next = unitsFor(l.name, l.u)[i];
-            display = next;
-            l.u = next == 'kg'
-                ? 'g'
-                : next == 'L'
-                ? 'ml'
-                : next;
-            revision++;
-            rebuild();
-          }),
-        field(
-          'Quantité ($display)',
-          (l.q / scaleFor(display))
-              .toString()
-              .replaceAll(RegExp(r'\.0$'), '')
-              .replaceAll('.', ','),
-          (v) {
-            l.q = parseQuantity(v, display);
-            rebuild();
-          },
-          decimal: true,
-          key: ValueKey('qty$revision'),
-        ),
-        if (l.q <= 0)
-          txt('Saisissez une quantité positive dans cette unité.', 13, red),
-        if (!correction && l.recipe == null)
-          field(
-            'Prix total payé en DA · facultatif',
-            l.paid?.toString() ?? '',
-            (v) {
-              l.paid = int.tryParse(v);
-              validPrice = v.isEmpty || (l.paid ?? -1) >= 0;
-              rebuild();
-            },
-            number: true,
-          ),
-        h('Emplacement', 18),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final place in places)
-              btn(
-                place,
-                () {
-                  l.place = place;
-                  rebuild();
-                },
-                color: l.place == place ? green : white,
-                small: true,
-              ),
-          ],
-        ),
-        for (final exp in [false, true])
-          tile(
-            exp ? 'Date de péremption' : 'Date d’achat ou fabrication',
-            () async {
-              final d = await date(
-                ctx,
-                exp ? l.expiry ?? today : l.bought ?? today,
-                expiry: exp,
-              );
-              if (d != null && ctx.mounted) {
-                if (exp) {
-                  l.expiry = d;
-                } else {
-                  l.bought = d;
-                }
-                rebuild();
-              }
-            },
-            detail: (exp ? l.expiry : l.bought) == null
-                ? 'Facultative'
-                : dateLabel((exp ? l.expiry : l.bought)!, year: true),
-            end: exp
-                ? circle('X', () {
-                    l.expiry = null;
-                    rebuild();
-                  })
-                : glyph('CalendarDays'),
-          ),
-        if (invalid) txt('Vérifiez les dates.', 14, red),
-        btn(
-          payment || correction ? 'Enregistrer' : 'Confirmer',
-          invalid ||
-                  l.q <= 0 ||
-                  label.isEmpty ||
-                  !validPrice ||
-                  danger && !correction && !payment
-              ? null
-              : () => Navigator.pop(ctx, true),
-        ),
-        if (danger && !payment)
-          link('Choisir un autre produit', () => Navigator.pop(ctx)),
-      ]);
-    });
-    return result == true;
   }
 }

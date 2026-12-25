@@ -7,6 +7,7 @@ extension _Intake on _HomeState {
       final lost = await ImagePicker().retrieveLostData();
       final file = lost.files?.firstOrNull;
       if (file != null && mounted) {
+        if (await file.length() > 20000000) throw const FormatException();
         final bytes = await file.readAsBytes();
         if (mounted) {
           await addMenu(context, session.draft ?? k, mode: 3, recovered: bytes);
@@ -29,40 +30,34 @@ extension _Intake on _HomeState {
         detail: '${model.review.length} produits à vérifier',
         color: lime,
       ),
-    for (final i in [0, 3, 1, 7, 2, 4, 5])
+    for (final method in const [
+      (0, 'Prendre une photo', 'Camera', 'Saisie assistée'),
+      (1, 'Scanner un code-barres', 'ScanBarcode', 'Lecture en direct'),
+      (3, 'Importer une image', 'Archive', 'Fichiers ou galerie'),
+      (2, 'Ajouter à la main', 'Plus', 'Catalogue ou nouveau produit'),
+    ])
       tile(
-        [
-          'Prendre une photo',
-          'Scanner un code-barres',
-          'Ajouter à la main',
-          'Importer une image',
-          'Photo d’exemple',
-          'Code-barres d’exemple',
-          'Reprendre',
-          'Saisir un code-barres',
-        ][i],
-        () => choose(i),
-        detail: switch (i) {
-          4 || 5 => 'Démonstration · données simulées',
-          0 => 'Caméra · saisie assistée',
-          1 => 'Lecture en direct',
-          3 => kIsWeb ? 'Fichiers ou galerie' : 'Galerie',
-          _ => null,
-        },
-        start: glyph(
-          [
-            'Camera',
-            'ScanBarcode',
-            'Plus',
-            'Archive',
-            'Camera',
-            'ScanBarcode',
-            'ListChecks',
-            'Pencil',
-          ][i],
-        ),
-        color: i == 4 || i == 5 ? butter : white,
+        method.$2,
+        () => choose(method.$1),
+        start: glyph(method.$3),
+        detail: method.$4,
       ),
+    link('Saisir un code-barres', () => choose(7)),
+    box(
+      ExpansionTile(
+        trailing: RotatedBox(quarterTurns: 1, child: glyph('ChevronRight')),
+        title: txt('Démonstration'),
+        tilePadding: EdgeInsets.zero,
+        shape: const Border(),
+        subtitle: sub('Exemples simulés'),
+        children: [
+          link('Photo d’exemple', () => choose(4)),
+          link('Code-barres d’exemple', () => choose(5)),
+        ],
+      ),
+      color: butter,
+      pad: 10,
+    ),
   ]);
   Future<void> addMenu(
     BuildContext c,
@@ -93,7 +88,7 @@ extension _Intake on _HomeState {
         String? code = choice == 1
             ? await push<String>(c, (_) => const CaptureScreen(barcode: true))
             : choice == 5
-            ? '8032693240818'
+            ? '8032693240816'
             : '';
         if (code == null || !c.mounted) return;
         final result = await barcode(c, model, code, choice == 5);
@@ -110,6 +105,8 @@ extension _Intake on _HomeState {
           bytes = await pickPhoto();
         }
         if (!c.mounted || bytes == null && choice != 4 && choice != 6) return;
+        if (bytes != null) await verifyImage(bytes);
+        if (!c.mounted) return;
         final approved = await photoReview(
           c,
           model,
@@ -141,9 +138,9 @@ extension _Intake on _HomeState {
     if (!await saved(c) || !c.mounted || !mounted) return;
     toast(c, '${lines.length} produit(s) ajouté(s)');
     if (model == k) {
-      category = 0;
+      clearFilters();
       go(4);
-      if (lines.any((l) => l.paid != null) && k.total > p.limit) {
+      if (lines.any((l) => l.purchased) && k.total > p.limit) {
         await resolve(context, k.plan);
       } else if (k.future.isNotEmpty) {
         await stockChanged();
@@ -172,7 +169,18 @@ extension _Intake on _HomeState {
     String initial,
     bool example,
   ) async {
-    String code = initial, detected = initial, message = '';
+    CodeKind format(String s) => s.startsWith('code128:')
+        ? CodeKind.code128
+        : s.startsWith('upce:')
+        ? CodeKind.upce
+        : CodeKind.gtin;
+    String value(String s) =>
+        format(s) == CodeKind.gtin ? s : s.substring(s.indexOf(':') + 1);
+    var kind = format(initial);
+    String code = value(initial),
+        detected = value(initial),
+        message = '',
+        error = '';
     bool busy = false, autoRead = !example && initial.isNotEmpty;
     int revision = 0;
     return push<Lot>(
@@ -181,17 +189,26 @@ extension _Intake on _HomeState {
         builder: (c, set) {
           Future<void> read() async {
             if (busy) return;
-            if (!RegExp(r'^\d{8,14}$').hasMatch(code)) {
-              set(() => message = 'Saisissez un code de 8 à 14 chiffres.');
+            if (!validCode(code, kind)) {
+              set(
+                () => error = kind == CodeKind.code128
+                    ? 'Saisissez de 1 à 80 caractères imprimables.'
+                    : 'Vérifiez la longueur et la clé de contrôle du code.',
+              );
               return;
             }
+            final requested = codeKey(code, kind);
             set(() {
               busy = true;
               message = '';
             });
             try {
-              final product = await widget.products.find(code, model.today);
-              if (!c.mounted) return;
+              final product =
+                  model.lookup(code, kind) ??
+                  (kind == CodeKind.gtin
+                      ? await widget.products.find(code, model.today)
+                      : null);
+              if (!c.mounted || requested != codeKey(code, kind)) return;
               if (product == null) {
                 set(() => message = 'Produit introuvable');
                 return;
@@ -221,11 +238,13 @@ extension _Intake on _HomeState {
               Wrap(
                 spacing: 8,
                 children: [
-                  for (final v in ['8032693240818', '6130000000001'])
+                  for (final v in ['8032693240816', '6130000000008'])
                     btn(
                       v,
                       () => set(() {
                         code = v;
+                        error = '';
+                        kind = CodeKind.gtin;
                         revision++;
                         message = '';
                       }),
@@ -239,11 +258,25 @@ extension _Intake on _HomeState {
                 row(txt('Code détecté · $detected'), glyph('Check')),
                 color: lime,
               ),
+            if (!example)
+              tabs(
+                ['GTIN', 'Code 128', 'UPC-E'],
+                [CodeKind.gtin, CodeKind.code128, CodeKind.upce].indexOf(kind),
+                (i) => set(() {
+                  kind = [CodeKind.gtin, CodeKind.code128, CodeKind.upce][i];
+                  error = message = '';
+                  revision++;
+                }),
+              ),
             field(
               'Saisir manuellement',
               code,
-              (v) => code = v.replaceAll(' ', ''),
-              number: true,
+              (v) => set(() {
+                code = kind == CodeKind.code128 ? v : v.replaceAll(' ', '');
+                message = error = '';
+              }),
+              error: error.isEmpty ? null : error,
+              number: kind != CodeKind.code128,
               key: ValueKey(revision),
             ),
             if (busy)
@@ -251,13 +284,24 @@ extension _Intake on _HomeState {
             else
               btn('Lire le code-barres', read),
             if (message.isNotEmpty) txt(message, 16, red),
-            btn('Ajouter à la main', () async {
-              final l = Lot('', 1, bought: model.today);
-              if (await editLot(c, l, manual: true, prefs: model.prefs) &&
-                  c.mounted) {
-                Navigator.pop(c, l);
-              }
-            }, color: sand),
+            if (message == 'Produit introuvable')
+              sub(
+                'Créez un produit ou choisissez un ingrédient du catalogue. Le code sera mémorisé sur cet appareil.',
+              ),
+            if (message == 'Produit introuvable' || code.isEmpty)
+              btn('Ajouter à la main', () async {
+                final l = Lot(
+                  '',
+                  1,
+                  bought: model.today,
+                  barcode: code.isEmpty ? null : code,
+                  codeKind: kind,
+                );
+                if (await editLot(c, l, manual: true, prefs: model.prefs) &&
+                    c.mounted) {
+                  Navigator.pop(c, l);
+                }
+              }, color: sand),
             link('Scanner à nouveau', () async {
               final v = await push<String>(
                 c,
@@ -265,8 +309,10 @@ extension _Intake on _HomeState {
               );
               if (v != null && c.mounted) {
                 set(() {
-                  code = v;
-                  detected = v;
+                  code = value(v);
+                  kind = format(v);
+                  error = '';
+                  detected = code;
                   example = false;
                   message = '';
                   revision++;
@@ -310,6 +356,7 @@ extension _Intake on _HomeState {
               if (next != null && next.isEmpty && c.mounted) {
                 next = await pickPhoto();
               }
+              if (next != null) await verifyImage(next);
               if (next != null && c.mounted) {
                 set(() {
                   bytes = next;
@@ -415,6 +462,14 @@ extension _Intake on _HomeState {
                   link('Date d’achat commune', () async {
                     final d = await date(c, today);
                     if (d != null && c.mounted) {
+                      if (d > today ||
+                          list.any((l) => l.expiry != null && l.expiry! < d)) {
+                        set(
+                          () => error = 'La date doit précéder la péremption de chaque lot.',
+                        );
+                        return;
+                      }
+                      error = '';
                       for (final l in list) {
                         l.bought = d;
                       }
@@ -487,5 +542,30 @@ extension _Intake on _HomeState {
         },
       ),
     );
+  }
+}
+
+Future<void> verifyImage(Uint8List bytes) async {
+  if (bytes.isEmpty || bytes.length > 20000000) {
+    throw const FormatException('Taille incorrecte');
+  }
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  try {
+    descriptor = await ui.ImageDescriptor.encoded(buffer);
+    if (descriptor.width * descriptor.height > 50000000) {
+      throw const FormatException('Résolution excessive');
+    }
+    codec = await descriptor.instantiateCodec(
+      targetWidth: 64,
+      targetHeight: 64,
+    );
+    final frame = await codec.getNextFrame();
+    frame.image.dispose();
+  } finally {
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer.dispose();
   }
 }

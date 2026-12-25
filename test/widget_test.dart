@@ -54,6 +54,7 @@ void main() {
     final button = find.textContaining('Remplacer par');
     await t.ensureVisible(button);
     await hit(button);
+    await shot('proposal');
     await hit(find.text('Confirmer le remplacement'));
     expect(find.text('Chorba frik'), findsNothing);
     await hit(find.byTooltip('Courses'));

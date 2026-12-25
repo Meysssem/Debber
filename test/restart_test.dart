@@ -182,7 +182,7 @@ void main() {
     'T03 T04 navigation, absence, état non planifié et repas terminé préservé',
     () {
       final k = Kitchen.example(clock: now);
-      k.cook('A', s, {});
+      k.cook('A', s, {'Tomates': 200});
       final original = k.plan[s]!;
       k.prefs.repeat.add((s + 3) % 14);
       k.prefs.absent.add(s + 1);
@@ -232,8 +232,8 @@ void main() {
         ..place = 'Placard';
       demo.removeAt(1);
       expect(demo[1].expiry, isNull);
-      expect((await lookup.find('6130000000001', d))!.name, 'Lait');
-      expect((await lookup.find('8032693240818', d))!.q, 500);
+      expect((await lookup.find('6130000000008', d))!.name, 'Lait');
+      expect((await lookup.find('8032693240816', d))!.q, 500);
       expect(await lookup.find('123', d), isNull);
       expect(secureCamera(Uri.parse('http://192.168.1.10')), false);
       expect(secureCamera(Uri.parse('https://example.com')), true);

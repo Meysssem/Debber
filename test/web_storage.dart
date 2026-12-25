@@ -25,16 +25,38 @@ Future<void> main() async {
     final token = k.purchaseId;
     final item = Lot('Tomates', 500, paid: 80);
     check(k.purchase([item], token) == Outcome.applied, 'achat');
+    final scanned = Lot(
+      'TOMATE',
+      100,
+      barcode: '1234567890128',
+      purchased: true,
+    );
+    check(k.addStock([scanned], 'scan') == Outcome.applied, 'association');
+    check(
+      k.addStock([Lot('123', 10)], 'invalid') == Outcome.invalid,
+      'validation',
+    );
     check(await app.flush(), 'sauvegarde');
     await db.close();
     final reopened = await databaseFactoryWeb.openDatabase(name);
     final session = await Session.load(DeviceRepository(reopened));
-    check(session.active!.available('Tomates') == 500, 'stock');
+    check(session.active!.available('Tomates') == 600, 'stock');
     check(
       session.active!.purchase([item], token) == Outcome.duplicate,
       'doublon',
     );
-    check(session.active!.expenses.single.paid == 80, 'dépense');
+    check(session.active!.expenses.first.paid == 80, 'dépense');
+    final restored = session.active!;
+    check(
+      restored.stock.length == 2 &&
+          restored.groupsFor(query: 'tomate').length == 1,
+      'lots',
+    );
+    check(
+      restored.lookup('1234567890128', CodeKind.gtin)?.productId == 'tomato',
+      'association locale',
+    );
+    check(restored.partial && restored.expenses.length == 2, 'prix en attente');
     await reopened.close();
     await databaseFactoryWeb.deleteDatabase(name);
     final preview = Session(clock: () => DateTime(2027, 1, 25, 10));

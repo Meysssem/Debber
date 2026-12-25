@@ -74,6 +74,15 @@ Widget col(List<Widget> children, [double space = 8]) => Column(
 Widget glyph(String key, [double size = 20, Color color = ink]) =>
     SvgPicture.asset(
       'assets/${glyphs[key] ?? key}.svg',
+      placeholderBuilder: (_) => SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: .14),
+            shape: BoxShape.circle,
+          ),
+        ),
+      ),
       width: size,
       height: size,
       colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
@@ -90,6 +99,27 @@ const photos = [
   '1adc85aea563117e',
   '06ae9a1d53e26f90',
 ];
+
+class FoodPlaceholder extends StatelessWidget {
+  const FoodPlaceholder({super.key});
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    duration: motion(context) * 2,
+    tween: Tween(begin: -1, end: 1),
+    builder: (_, v, child) => DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment(v - 1, -1),
+          end: Alignment(v + 1, 1),
+          colors: const [sand, cream, butter],
+        ),
+      ),
+      child: child,
+    ),
+    child: Center(child: glyph('Leaf', 24, muted)),
+  );
+}
+
 Widget img(String id, double w, [double? height, double radius = 18]) =>
     ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -98,6 +128,18 @@ Widget img(String id, double w, [double? height, double radius = 18]) =>
         width: w,
         height: height ?? w,
         fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => SizedBox(
+          width: w,
+          height: height ?? w,
+          child: const FoodPlaceholder(),
+        ),
+        frameBuilder: (_, child, frame, _) => frame == null
+            ? SizedBox(
+                width: w,
+                height: height ?? w,
+                child: const FoodPlaceholder(),
+              )
+            : child,
         cacheWidth: w.isFinite ? (w * 3).round() : 900,
       ),
     );
@@ -116,7 +158,12 @@ Widget sprite(String asset, int i, double size, {int count = 4}) =>
           maxWidth: size * count,
           minHeight: size * count,
           maxHeight: size * count,
-          child: Image.asset('assets/$asset.png', fit: BoxFit.fill),
+          child: Image.asset(
+            'assets/$asset.png',
+            fit: BoxFit.fill,
+            frameBuilder: (_, child, frame, _) =>
+                frame == null ? const FoodPlaceholder() : child,
+          ),
         ),
       ),
     );
@@ -147,7 +194,13 @@ Widget product(String name, [double size = 46]) {
   }[name];
   if (i != null) return sprite('9107f40c59ab6361', i, size);
   final recipe = recipes.indexWhere((r) => r.name == name && name != 'Rechta');
-  return recipe < 0 ? SizedBox(width: size) : dish(recipe, size);
+  return recipe < 0
+      ? CircleAvatar(
+          radius: size / 2,
+          backgroundColor: lime,
+          child: glyph("Leaf", size * .5, green),
+        )
+      : dish(recipe, size);
 }
 
 Widget tap(VoidCallback? on, Widget child) => on == null
@@ -365,6 +418,7 @@ Widget field(
   ValueChanged<String> on, {
   bool number = false,
   bool decimal = false,
+  String? error,
   Key? key,
 }) => TextFormField(
   key: key,
@@ -375,7 +429,11 @@ Widget field(
       : number
       ? TextInputType.number
       : TextInputType.text,
-  decoration: InputDecoration(labelText: label),
+  decoration: InputDecoration(
+    labelText: label,
+    errorText: error,
+    errorMaxLines: 3,
+  ),
 );
 Widget header(BuildContext c, String title, [Widget? action]) => Row(
   children: [

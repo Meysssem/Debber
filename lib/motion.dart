@@ -89,74 +89,91 @@ class Simmer extends StatelessWidget {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox.square(
-            dimension: 240,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                CustomPaint(
-                  size: const Size.square(240),
-                  painter: _Steam(time, impact),
-                ),
-                if (phase < .74)
-                  Transform.translate(
-                    offset: Offset(
-                      32 * sin(phase * pi + index),
-                      -94 + 210 * phase * phase,
-                    ),
-                    child: Transform.rotate(
-                      angle: phase * 1.7 - .7,
-                      child: CustomPaint(
-                        size: const Size.square(38),
-                        painter: _Vegetable(index),
+          Semantics(
+            label: 'Préparation du menu en cours',
+            child: SizedBox.square(
+              dimension: 240,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned(
+                    bottom: 14,
+                    child: Transform.scale(
+                      scaleX: 1 + .07 * impact,
+                      child: Container(
+                        height: 11,
+                        width: 132,
+                        decoration: BoxDecoration(
+                          color: ink.withValues(alpha: .09),
+                          borderRadius: BorderRadius.circular(80),
+                        ),
                       ),
                     ),
                   ),
-                Transform.translate(
-                  offset: Offset(0, 48 + impact * 5),
-                  child: Transform.scale(
-                    scaleX: 1 + .06 * impact,
-                    scaleY: 1 - .1 * impact,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Container(
-                          width: 186,
-                          height: 18,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            color: ink,
-                          ),
+                  CustomPaint(
+                    size: const Size.square(240),
+                    painter: _Steam(time, impact),
+                  ),
+                  if (phase < .74)
+                    Transform.translate(
+                      offset: Offset(
+                        32 * sin(phase * pi + index),
+                        -94 + 210 * phase * phase,
+                      ),
+                      child: Transform.rotate(
+                        angle: phase * 1.7 - .7,
+                        child: CustomPaint(
+                          size: const Size.square(38),
+                          painter: _Vegetable(index),
                         ),
-                        Container(
-                          width: 144,
-                          height: 87,
-                          alignment: Alignment.center,
-                          decoration: const BoxDecoration(
-                            color: green,
-                            borderRadius: BorderRadius.vertical(
-                              top: Radius.circular(10),
-                              bottom: Radius.circular(44),
-                            ),
-                          ),
-                          child: art('0b95f58895b81c8f', 66),
-                        ),
-                        Positioned(
-                          top: 0,
-                          child: Container(
-                            width: 154,
-                            height: 10,
+                      ),
+                    ),
+                  Transform.translate(
+                    offset: Offset(0, 48 + impact * 5),
+                    child: Transform.scale(
+                      scaleX: 1 + .06 * impact,
+                      scaleY: 1 - .1 * impact,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Container(
+                            width: 186,
+                            height: 18,
                             decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
                               color: ink,
-                              borderRadius: BorderRadius.circular(7),
                             ),
                           ),
-                        ),
-                      ],
+                          Container(
+                            width: 144,
+                            height: 87,
+                            alignment: Alignment.center,
+                            decoration: const BoxDecoration(
+                              color: green,
+                              borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(10),
+                                bottom: Radius.circular(44),
+                              ),
+                            ),
+                            child: art('0b95f58895b81c8f', 66),
+                          ),
+                          Positioned(
+                            top: 0,
+                            child: Container(
+                              width: 154,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: ink,
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           h('Ça mijote…', 32),

@@ -52,7 +52,7 @@ void main() {
         k.cook('m', d * 2, used),
         i == 0 ? Outcome.applied : Outcome.duplicate,
       );
-      k.feedback('m', 0, 2, d * 2 + 0, 'Frigo', 0);
+      k.feedback('m', 0, 2, d * 2 + 0, 'Frigo', 0, expiry: d + 1);
     }
     expect(k.available('Tomates'), 650);
     expect(k.future.first, d * 2 + 1);
@@ -67,9 +67,9 @@ void main() {
     final l = k.stock.first;
     k.adjust(l, l.copy()..q = 800, 'Jeté');
     k.adjust(l, l.copy()..q = 750, 'Correction');
-    expect(k.movements.last.$3, -50);
-    expect(k.movements.first.$3, -200);
-    k.cook('m', d * 2 + 0, {});
+    expect(k.movements.last.delta, -50);
+    expect(k.movements.singleWhere((e) => e.kind == 'Jeté').delta, -200);
+    k.cook('m', d * 2 + 0, {'Oignons': 80});
     k.generate(k.prefs);
     expect(k.plan[d * 2 + 0]!.done, true);
     expect(l.q, 750);
