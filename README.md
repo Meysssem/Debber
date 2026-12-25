@@ -4,6 +4,8 @@ Application Flutter en français pour planifier les repas d’un foyer, prévoir
 
 ## Démarrer
 
+[Ouvrir la démo sur iPhone ou Android](https://debber-mobile.samyouanes03.chatgpt.site/) dans Safari ou Chrome. Ce lien public fonctionne sans le PC de développement. Les données restent propres au navigateur et à cette adresse. Le site héberge une copie de la version Web compilée. Une mise à jour du code sur GitHub ne republie pas automatiquement la démo.
+
 Sur ce poste Windows, double-cliquer sur **lancer-debber.cmd**. Une fois le serveur prêt, ouvrir [Debber sur cet ordinateur](http://127.0.0.1:7370/) dans le navigateur habituel. Garder le terminal ouvert. Le script utilise le SDK local dans `.sdk\flutter` ou celui du PATH. Le SDK local est exclu de Git.
 
 Pour une nouvelle installation, utiliser Flutter stable avec Dart 3.14.4 ou compatible. La version vérifiée ici est Flutter 3.50.4. Depuis la racine du projet, exécuter les commandes suivantes.
