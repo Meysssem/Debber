@@ -66,8 +66,14 @@ extension _Setup on _HomeState {
     ],
     color: orange,
     bottom: col([
-      btn('Commencer', () => configure(), color: ink),
-      link('J’ai déjà un compte', () => start(Kitchen(DemoRepository()))),
+      if (session.personal != null)
+        btn('Reprendre mon foyer', () => start(session.personal!), color: ink),
+      btn(
+        session.draft != null ? 'Continuer la configuration' : 'Commencer',
+        () => configure(),
+        color: session.personal == null ? ink : sand,
+      ),
+      link('Essayer la démo de Samia', () => start(session.demo())),
     ]),
   );
   Future<void> absence(
@@ -76,6 +82,10 @@ extension _Setup on _HomeState {
     int? slot,
   }) async {
     final draft = original.copy();
+    if (draft.slots.isEmpty) {
+      toast(c, 'Choisissez une semaine avec des repas à venir.');
+      return;
+    }
     int s = slot ?? draft.slots.first;
     bool repeat = draft.repeat.contains(s % 14);
     final accepted = await sheet<bool>(c, (ctx, rebuild) {
@@ -88,7 +98,7 @@ extension _Setup on _HomeState {
           children: [
             for (final d in draft.slots.map((v) => v ~/ 2).toSet())
               btn(
-                '${days[(d - 13) % 7].substring(0, 3)} $d',
+                '${days[civil(d).weekday % 7].substring(0, 3)} ${civil(d).day}',
                 () {
                   s = d * 2 + s % 2;
                   repeat = draft.repeat.contains(s % 14);
@@ -116,7 +126,9 @@ extension _Setup on _HomeState {
         ),
         btn(
           away ? 'Rétablir le repas' : 'Enregistrer l’absence',
-          original == p && k.plan[s]?.done == true
+          s < k.earliest ||
+                  !draft.slots.contains(s) ||
+                  original == p && k.plan[s]?.done == true
               ? null
               : () => Navigator.pop(ctx, true),
         ),
@@ -142,11 +154,23 @@ extension _Setup on _HomeState {
         }
         week[s] = Meal(k.choices().first, p.people);
       }
-      if (k.forecast(week) > p.limit && !draft.away(s)) {
+      if (!await confirm(
+            c,
+            'Actualiser ce créneau ?',
+            differences(week, draft),
+            'Appliquer',
+          ) ||
+          !c.mounted) {
+        return;
+      }
+      if (k.forecast(week, draft) > draft.limit && !draft.away(s)) {
         await resolve(c, week, settings: draft);
         return;
       }
-      k.apply(week, draft);
+      if (k.apply(week, draft) != Outcome.applied) {
+        toast(c, 'Ce créneau a changé. Vérifiez votre semaine.');
+        return;
+      }
       day = s ~/ 2;
       refresh();
     } else {
@@ -157,10 +181,16 @@ extension _Setup on _HomeState {
   }
 
   void configure({int? edit}) {
-    final model = Kitchen();
+    final model = edit == null
+        ? session.begin()
+        : Kitchen(clock: session.clock);
     if (edit != null) model.prefs = p.copy();
     final pref = model.prefs;
-    int step = edit ?? 0;
+    int step = edit ?? model.step;
+    if (edit == null) {
+      if (pref.start < today) pref.start = today;
+      pref.first = model.earliest;
+    }
     String query = '';
     int more = 0;
     const titles = [
@@ -183,13 +213,20 @@ extension _Setup on _HomeState {
       'Ces aliments ne seront JAMAIS proposés.',
       'Choisissez les plats que vous aimez. D’autres suggestions apparaîtront selon vos goûts.',
       'Choisissez le temps que vous souhaitez consacrer à un repas en semaine.',
-      'Ajoutez d’abord les produits à utiliser vite. Vous pourrez compléter votre stock plus tard.',
+      'Frigo, placard, congélateur… Ajoutez d’abord les produits à utiliser vite. Vous pourrez compléter le stock plus tard.',
     ];
     push(
       context,
       (c) => StatefulBuilder(
         builder: (c, set) {
-          void rebuild() => set(() {});
+          void rebuild() {
+            if (edit == null) {
+              model.step = step;
+              session.save();
+            }
+            set(() {});
+          }
+
           void move(int i) {
             query = '';
             step = i;
@@ -206,16 +243,52 @@ extension _Setup on _HomeState {
 
           Future<void> next() async {
             if (edit != null) {
-              if (step < 3) {
+              if (step < 3 ||
+                  k.future.any((s) => !pref.allows(k.plan[s]!.id))) {
                 final draft = k.generate(pref, keep: true);
                 for (final e in k.plan.entries) {
                   if (e.value.done) draft[e.key] = e.value;
                 }
+                if (!k.complete(draft, pref) &&
+                    !pref.active.any((s) => s >= k.earliest)) {
+                  if (await confirm(
+                        c,
+                        'Actualiser le foyer ?',
+                        differences(draft, pref),
+                      ) &&
+                      c.mounted) {
+                    await applyPlan(c, draft, pref);
+                  }
+                  return;
+                }
+                if (!k.complete(draft, pref) && step >= 3) {
+                  if (await confirm(
+                        c,
+                        'Aucune alternative compatible',
+                        'Enregistrer ces choix ? Les repas incompatibles seront signalés et exclus des courses. Remplacez-les avant de cuisiner.',
+                        'Enregistrer mes choix',
+                      ) &&
+                      c.mounted) {
+                    await applyPlan(c, k.plan, pref);
+                  }
+                  return;
+                }
                 await proposal(c, draft: draft, settings: pref);
               } else {
-                k.apply(k.plan, pref);
+                if (k.apply(k.plan, pref) != Outcome.applied) {
+                  toast(c, 'Vérifiez les réservations de restes.');
+                  return;
+                }
+                if (!await saved(c) || !c.mounted || !mounted) return;
                 Navigator.pop(c);
-                if (k.future.any((s) => !p.allows(k.plan[s]!.id))) {
+                if (k.weeks.values.any(
+                  (w) => w.entries.any(
+                    (e) =>
+                        e.key >= k.earliest &&
+                        !e.value.done &&
+                        !p.allows(e.value.id),
+                  ),
+                )) {
                   toast(
                     context,
                     'Repas incompatibles signalés dans le planning.',
@@ -504,16 +577,17 @@ extension _Setup on _HomeState {
                         h('Quand commencer ?', 21),
                         tabs(
                           ['Aujourd’hui', 'Dimanche prochain'],
-                          pref.start == 14 ? 0 : 1,
+                          pref.start == today ? 0 : 1,
                           (i) {
-                            pref.start = i == 0 ? 14 : 20;
+                            pref.start = i == 0 ? today : nextSunday(today);
+                            pref.first = k.earliest;
                             rebuild();
                           },
                         ),
                       ],
                       row(
                         txt(
-                          'Du ${pref.start} au ${pref.end} déc.  ·  $num repas',
+                          '${rangeLabel(pref.start, pref.end)}  ·  $num repas',
                           14,
                         ),
                         link('Absences', () async {
@@ -527,16 +601,7 @@ extension _Setup on _HomeState {
                         txt('Revoyez vos jours de présence', 14, red),
                     ],
                     if (step == 3) ...[
-                      tabs(['Par semaine', 'Par mois'], pref.monthly ? 1 : 0, (
-                        i,
-                      ) {
-                        pref.monthly = i == 1;
-                        rebuild();
-                      }),
-                      field('Budget courses en DA', '${pref.limit}', (v) {
-                        pref.limit = int.tryParse(v) ?? 0;
-                        rebuild();
-                      }, number: true),
+                      budgetInput(pref, rebuild),
                       if (pref.limit > 0 && num > 0)
                         box(
                           col([
@@ -545,7 +610,7 @@ extension _Setup on _HomeState {
                             sub(
                               '${money((pref.allowance / num).round())} / repas · ${money((pref.allowance / num / pref.people).round())} par personne',
                             ),
-                            if (pref.split == 0)
+                            if (pref.kind == 2 && pref.split == 0)
                               txt(
                                 '${money((pref.limit / pref.people).round())} chacun',
                               ),
@@ -675,21 +740,7 @@ extension _Setup on _HomeState {
                           start: glyph('Clock3'),
                         ),
                     if (step == 8) ...[
-                      for (int i = 0; i < 3; i++)
-                        tile(
-                          [
-                            'Prendre une photo',
-                            'Scanner un code-barres',
-                            'Ajouter à la main',
-                          ][i],
-                          () => add(i),
-                          detail: [
-                            'Plusieurs ingrédients à la fois',
-                            'Pour un produit emballé',
-                            'Nom, quantité et rangement',
-                          ][i],
-                          start: glyph(['Camera', 'ScanBarcode', 'Plus'][i]),
-                        ),
+                      methods(model, add),
                       h('Mon inventaire', 21),
                       if (model.stock.isEmpty) sub('Aucun pour le moment'),
                       for (final l in model.stock)
@@ -711,13 +762,18 @@ extension _Setup on _HomeState {
                           detail: '${qty(l.q, l.u)} · ${l.place}',
                           start: product(l.name),
                         ),
+                      if (model.stock.isNotEmpty)
+                        btn('Mon inventaire est complet', () {
+                          model.inventory = 'Confirmé';
+                          next();
+                        }, color: lime),
                       link('Je compléterai plus tard', () {
                         model.inventory = 'À compléter';
                         next();
                       }),
                       if (model.stock.isEmpty)
                         link('Je n’ai rien en stock', () {
-                          model.inventory = 'Confirmé';
+                          model.inventory = 'Vide';
                           next();
                         }),
                     ],
@@ -792,64 +848,124 @@ extension _Setup on _HomeState {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      if (mounted && edit == null && session.mode == 'setup') {
+        session.mode = 'welcome';
+        session.save();
+        refresh();
+      }
+    });
   }
 
   Future<void> generate(BuildContext c, Kitchen model) async {
     final pref = model.prefs;
-    if (!await confirm(
+    model.update();
+    if (session.personal != null &&
+        !await confirm(
+          c,
+          'Nouveau foyer',
+          'Remplacer le foyer personnel et son historique sur cet appareil après validation ?',
+          'Continuer',
+        )) {
+      return;
+    }
+    if (!c.mounted ||
+        !await confirm(
           c,
           'Premier planning',
-          'Du ${pref.start} au ${pref.end} décembre · ${pref.active.length} repas\n${model.stock.length} produits · ${model.inventory}\nLes quantités en stock seront déduites de vos courses.',
+          '${rangeLabel(pref.start, pref.end)} · ${pref.active.length} repas\n${model.stock.length} produits · ${model.inventory}\nLe stock disponible sera déduit des courses.',
           'Générer mon planning',
         ) ||
         !c.mounted) {
       return;
     }
-    final result = Future<Plan>(() => model.generate(pref)).then(
-      (week) => model.forecast(week) > pref.limit
-          ? model.generate(pref, cheap: true)
-          : week,
+    final progress = ValueNotifier(
+      'On regarde ce qu’il reste dans votre frigo…',
     );
+    Future<Plan> prepare() async {
+      await session.flush();
+      progress.value = 'On cherche des recettes qui vous ressemblent…';
+      await WidgetsBinding.instance.endOfFrame;
+      final week = model.generate(pref);
+      progress.value = 'On fait attention à votre budget…';
+      await WidgetsBinding.instance.endOfFrame;
+      model.forecast(week);
+      return week;
+    }
+
+    final result = prepare();
     await push(
       c,
       (ctx) => FutureBuilder<Plan>(
         future: result,
         builder: (ctx, snapshot) {
           final week = snapshot.data;
-          final fail =
-              snapshot.hasError ||
-              week != null &&
-                  (week.isEmpty || model.forecast(week) > pref.limit);
-          return page(
-            [
-              gap(50),
-              if (fail) ...[
-                h('Aucune proposition compatible'),
-                sub(
-                  week == null || week.isEmpty
-                      ? 'Vérifiez vos équipements, exclusions et temps de cuisine.'
-                      : 'Estimation minimale proposée · ${money(model.forecast(week))}. Ajustez le budget ou les repas.',
+          if (snapshot.hasError ||
+              week != null && !model.complete(week, pref)) {
+            return page([
+              h('Aucune proposition compatible'),
+              sub(
+                'Vérifiez les jours, vos équipements, les exclusions et le temps de cuisine.',
+              ),
+            ], bottom: btn('Revoir mes choix', () => Navigator.pop(ctx)));
+          }
+          if (week == null) {
+            return page([
+              gap(40),
+              ValueListenableBuilder(
+                valueListenable: progress,
+                builder: (_, msg, child) => Simmer(ready: false, message: msg),
+              ),
+            ]);
+          }
+          void finish(Plan selected) {
+            if (!model.complete(selected, pref) ||
+                model.apply(selected, pref) != Outcome.applied) {
+              toast(ctx, 'Vérifiez vos créneaux et vos restrictions.');
+              return;
+            }
+            start(model);
+            go(1);
+          }
+
+          final cost = model.forecast(week);
+          if (cost > pref.limit) {
+            final cheaper = model.generate(pref, draft: week, cheap: true);
+            final estimate = model.forecast(cheaper);
+            return page([
+              h('Budget dépassé'),
+              box(
+                txt(
+                  '${money(cost)} prévus · ${money(cost - pref.limit)} de dépassement',
                 ),
+                color: peach,
+              ),
+              if (model.complete(cheaper, pref) && estimate <= pref.limit) ...[
+                h('Alternative · ${money(estimate)}', 23),
+                for (final s in pref.active.where(cheaper.containsKey))
+                  txt('${slotName(s)} · ${cheaper[s]!.recipe.name}'),
+                btn('Appliquer la proposition', () => finish(cheaper)),
               ] else
-                Simmer(ready: week != null),
-              if (week != null && !fail)
-                Center(
-                  child: tag(
-                    '${week.length} repas · ${money(model.forecast(week))}',
-                  ),
-                ),
-            ],
-            bottom: fail
-                ? btn('Revoir mes choix', () => Navigator.pop(ctx))
-                : week == null
-                ? null
-                : btn('Voir le planning', () {
-                    model.plan = week;
-                    start(model);
-                    go(1);
-                  }),
-          );
+                sub('Aucune solution trouvée sans modifier vos contraintes.'),
+              btn('Modifier le budget', () async {
+                final changed = await editBudget(ctx, pref);
+                if (changed != null && ctx.mounted) {
+                  pref
+                    ..monthly = changed.monthly
+                    ..limit = changed.limit;
+                  model.update();
+                  Navigator.pop(ctx);
+                  if (c.mounted) generate(c, model);
+                }
+              }),
+              link('Revoir mes choix', () => Navigator.pop(ctx)),
+            ]);
+          }
+          return page([
+            gap(40),
+            const Simmer(ready: true),
+            Center(child: tag('${week.length} repas · ${money(cost)}')),
+          ], bottom: btn('Voir le planning', () => finish(week)));
         },
       ),
     );

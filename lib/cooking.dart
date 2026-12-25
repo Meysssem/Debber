@@ -9,11 +9,13 @@ extension _Cooking on _HomeState {
       (c) => StatefulBuilder(
         builder: (c, set) {
           final list = k.choices().where(
-            (i) => recipes[i].name.toLowerCase().contains(query.toLowerCase()),
+            (i) => [
+              recipes[i].name,
+              ...recipes[i].base.keys,
+            ].any((v) => v.toLowerCase().contains(query.toLowerCase())),
           );
-          final options = {
-            for (final i in list) i: k.shopping({28: Meal(i, n)}),
-          }..removeWhere((i, m) => tonight && k.estimate(m) > extra);
+          final options = {for (final i in list) i: k.shortageFor(i, n)}
+            ..removeWhere((i, m) => tonight && k.estimate(m) > extra);
           return page([
             if (tonight) ...[
               h('Qu’est-ce qu’on cuisine ce soir ?'),
@@ -72,34 +74,65 @@ extension _Cooking on _HomeState {
       context,
       (c, _) => col([
         h('Jour et repas'),
-        for (final s in k.future)
+        for (final s in p.active.where(
+          (s) => s >= k.earliest && k.plan[s]?.done != true,
+        ))
           tile(
             slotName(s),
             () => Navigator.pop(c, s),
-            detail: k.plan[s]!.recipe.name,
+            detail: k.plan[s]?.recipe.name ?? 'Non planifié',
           ),
-        if (k.future.isEmpty)
+        if (p.active
+            .where((s) => s >= k.earliest && k.plan[s]?.done != true)
+            .isEmpty)
           sub('Aucun créneau disponible. Rétablissez un repas dans Absences.'),
       ]),
     );
     if (s != null && mounted) compare(s, Meal(id, n));
   }
 
+  Future<void> addDuringCooking(BuildContext c, Lot l) async {
+    if (k.addStock([l], newId()) != Outcome.applied) {
+      toast(c, 'Vérifiez la quantité et les dates.');
+      return;
+    }
+    if (await saved(c) && c.mounted && l.paid != null && k.total > p.limit) {
+      await resolve(c, k.plan);
+    }
+  }
+
   void recipe(int id, {int? slot, int? people, bool prep = false}) {
     final m = k.plan[slot], r = recipes[id];
-    int n = m?.n ?? people ?? p.people,
-        stage = prep ? 1 : 0,
-        index = 0,
-        rating = 0,
-        rest = 0;
-    String place = 'Frigo';
-    final token = Object();
-    final used = <String, int>{};
-    bool shortage = false;
+    final key = m?.uid ?? 'libre-$id';
+    final draft =
+        k.sessions[key] ??
+        CookDraft(id, slot, m?.n ?? people ?? p.people, prep ? 1 : 0);
+    if (prep && draft.stage == 0 && p.allows(id) && m?.done != true) {
+      draft.stage = 1;
+    }
+    if (!p.allows(id) && draft.stage < 4) draft.stage = 0;
+    final token = draft.token, used = draft.used;
+    bool shortage = false, busy = false;
+    if (draft.stage > 0) {
+      k.sessions[key] = draft;
+      k.update();
+    }
     push(
       context,
       (c) => StatefulBuilder(
-        builder: (c, set) {
+        builder: (c, rebuild) {
+          void set(VoidCallback f) {
+            rebuild(f);
+            if (m?.done != true || draft.stage == 4) k.sessions[key] = draft;
+            k.update();
+          }
+
+          final n = draft.n,
+              stage = draft.stage,
+              index = draft.index,
+              rest = draft.rest,
+              place = draft.place,
+              rating = draft.rating;
           final count = n - (m?.reserved ?? 0);
           final ingredients = count <= 0
               ? <String, int>{}
@@ -112,11 +145,65 @@ extension _Cooking on _HomeState {
                     '',
               ) ??
               0;
-          void change(int next) => set(() => stage = next);
-          void finish(bool reserveNow) {
-            k.feedback(token, id, rest, slot, place, rating);
+          void change(int next) => set(() => draft.stage = next);
+          Future<void> finish(bool reserveNow) async {
+            if (busy) return;
+            busy = true;
+            final result = k.feedback(
+              token,
+              id,
+              rest,
+              slot,
+              place,
+              rating,
+              expiry: draft.expiry,
+            );
+            if (result != Outcome.applied && result != Outcome.duplicate) {
+              busy = false;
+              toast(c, 'Vérifiez les portions et la date de conservation.');
+              return;
+            }
+            if (result == Outcome.duplicate) session.save();
+            if (!await saved(c) || !c.mounted) {
+              busy = false;
+              return;
+            }
             go(0);
             if (reserveNow && rest > 0) reserve(k.stock.last);
+          }
+
+          Future<void> inspect() async {
+            await push(
+              c,
+              (ctx) => ListenableBuilder(
+                listenable: k,
+                builder: (_, child) => page([
+                  for (final l in k.stock.where((l) => l.recipe == null))
+                    tile(
+                      l.name,
+                      () async {
+                        final item = l.copy();
+                        if (await editLot(ctx, item, correction: true) &&
+                            ctx.mounted) {
+                          if (!k.adjust(l, item, 'Correction')) {
+                            toast(ctx, 'Modification impossible');
+                          }
+                        }
+                      },
+                      detail: '${qty(l.q, l.u)} · ${l.place}',
+                      start: product(l.name),
+                    ),
+                  if (k.stock.isEmpty) sub('Aucun produit'),
+                  btn('Ajouter un produit', () async {
+                    final lot = Lot('', 1, bought: today);
+                    if (await editLot(ctx, lot, manual: true) && ctx.mounted) {
+                      await addDuringCooking(ctx, lot);
+                    }
+                  }),
+                ], top: header(ctx, 'Mon garde-manger')),
+              ),
+            );
+            if (c.mounted) rebuild(() {});
           }
 
           Widget ingredient(String name, int q) {
@@ -207,7 +294,7 @@ extension _Cooking on _HomeState {
                               ? tag('$n portions')
                               : counter(
                                   n,
-                                  (v) => set(() => n = v),
+                                  (v) => set(() => draft.n = v),
                                   low: max(1, m?.reserved ?? 0),
                                 ),
                         ),
@@ -242,6 +329,8 @@ extension _Cooking on _HomeState {
                   ),
                 if (m?.done == true)
                   tag('Repas terminé')
+                else if (slot != null && slot < k.earliest)
+                  tag('Créneau passé')
                 else if (!p.allows(id))
                   tag('Incompatible avec vos réglages', peach, red)
                 else
@@ -294,7 +383,7 @@ extension _Cooking on _HomeState {
                       txt('Portions restantes'),
                       counter(
                         rest,
-                        (v) => set(() => rest = v),
+                        (v) => set(() => draft.rest = v),
                         low: 0,
                         high: count,
                       ),
@@ -303,15 +392,34 @@ extension _Cooking on _HomeState {
                       tabs(
                         ['Frigo', 'Congélateur'],
                         place == 'Frigo' ? 0 : 1,
-                        (i) =>
-                            set(() => place = i == 0 ? 'Frigo' : 'Congélateur'),
+                        (i) => set(
+                          () => draft.place = i == 0 ? 'Frigo' : 'Congélateur',
+                        ),
                       ),
                   ],
+                  if (rest > 0)
+                    tile(
+                      'Date de conservation',
+                      () async {
+                        final value = await date(
+                          c,
+                          draft.expiry ?? today,
+                          expiry: true,
+                        );
+                        if (c.mounted && value != null) {
+                          set(() => draft.expiry = value);
+                        }
+                      },
+                      detail: draft.expiry == null
+                          ? 'Facultative'
+                          : dateLabel(draft.expiry!, year: true),
+                      end: circle('X', () => set(() => draft.expiry = null)),
+                    ),
                   h('Vous avez aimé ?', 20),
                   tabs(
                     ['Peu', 'Bien', 'Beaucoup'],
                     rating - 1,
-                    (i) => set(() => rating = i + 1),
+                    (i) => set(() => draft.rating = i + 1),
                   ),
                   sub(
                     'Votre avis est facultatif. Vous pouvez conserver les restes sans donner de note.',
@@ -344,7 +452,6 @@ extension _Cooking on _HomeState {
                 if (count == 0)
                   txt('Réchauffer les ${m!.reserved} portions réservées.'),
                 for (final e in ingredients.entries) ingredient(e.key, e.value),
-                link('Vérifier le stock', () => go(4)),
               ],
               if (stage == 2) ...[
                 gauge(index + 1, steps.length),
@@ -379,7 +486,17 @@ extension _Cooking on _HomeState {
                       ),
                     h(current.first, 24),
                     for (final line in current.skip(1)) txt(line, 17, ink, 500),
-                    if (timer > 0) CookTimer(minutes: timer),
+                    if (timer > 0)
+                      CookTimer(
+                        key: ValueKey(index),
+                        minutes: timer,
+                        clock: k.clock,
+                        timer: draft.timers.putIfAbsent(
+                          index,
+                          () => Countdown(timer * 60),
+                        ),
+                        onChange: k.update,
+                      ),
                   ], 14),
                   index,
                 ),
@@ -410,11 +527,14 @@ extension _Cooking on _HomeState {
                       tile(
                         e.key,
                         () async {
-                          final l = Lot(e.key, e.value - k.available(e.key));
+                          final l = Lot(
+                            e.key,
+                            e.value - k.available(e.key),
+                            bought: today,
+                          );
                           if (await editLot(c, l, prefs: p) && c.mounted) {
-                            k.stock.add(l);
-                            k.update();
-                            set(() {});
+                            await addDuringCooking(c, l);
+                            if (c.mounted) set(() {});
                           }
                         },
                         detail:
@@ -423,10 +543,15 @@ extension _Cooking on _HomeState {
                 ],
               ],
             ],
-            top: row(header(c, title), gap(0)),
+            top: header(c, title, circle('Refrigerator', inspect)),
             bottom: col([
+              if (stage == 1) link('Vérifier le stock', inspect),
+              if (stage == 2 && index == 0)
+                link('Avant de commencer', () => change(1)),
+              if (stage == 3 && count > 0)
+                link('Revenir aux étapes', () => change(2)),
               if (stage == 2 && index > 0)
-                link('Étape précédente', () => set(() => index--)),
+                link('Étape précédente', () => set(() => draft.index--)),
               btn(
                 stage == 1
                     ? (count == 0 ? 'Consommer les restes' : 'Commencer')
@@ -435,19 +560,21 @@ extension _Cooking on _HomeState {
                           ? 'Terminer la recette'
                           : 'Étape suivante')
                     : 'Valider la cuisson',
-                () {
+                () async {
                   if (stage == 1 && count > 0) {
                     change(2);
                     return;
                   }
                   if (stage == 2 && index < steps.length - 1) {
-                    set(() => index++);
+                    set(() => draft.index++);
                     return;
                   }
                   if (stage < 3) {
-                    used
-                      ..clear()
-                      ..addAll(ingredients);
+                    if (used.isEmpty) {
+                      used
+                        ..clear()
+                        ..addAll(ingredients);
+                    }
                     change(3);
                     return;
                   }
@@ -455,10 +582,28 @@ extension _Cooking on _HomeState {
                     toast(c, 'Quantité invalide');
                     return;
                   }
-                  if (!k.cook(token, slot, used)) {
-                    set(() => shortage = true);
+                  if (busy) return;
+                  busy = true;
+                  final result = k.cook(
+                    token,
+                    slot,
+                    used,
+                    prepared: n,
+                    recipe: id,
+                  );
+                  if (result != Outcome.applied &&
+                      result != Outcome.duplicate) {
+                    busy = false;
+                    set(() => shortage = result == Outcome.insufficient);
+                    if (!shortage) toast(c, 'Repas modifié ou incompatible.');
                     return;
                   }
+                  if (result == Outcome.duplicate) session.save();
+                  if (!await saved(c) || !c.mounted) {
+                    busy = false;
+                    return;
+                  }
+                  busy = false;
                   change(4);
                 },
               ),
@@ -472,63 +617,115 @@ extension _Cooking on _HomeState {
 
 class CookTimer extends StatefulWidget {
   final int minutes;
-  const CookTimer({super.key, required this.minutes});
+  final Countdown timer;
+  final Clock clock;
+  final VoidCallback onChange;
+  const CookTimer({
+    super.key,
+    required this.minutes,
+    required this.timer,
+    required this.clock,
+    required this.onChange,
+  });
   @override
   State<CookTimer> createState() => _CookTimerState();
 }
 
 class _CookTimerState extends State<CookTimer> {
-  Timer? timer;
-  final watch = Stopwatch();
+  Timer? ticker;
+  @override
+  void initState() {
+    super.initState();
+    sync();
+  }
+
+  void sync() {
+    ticker?.cancel();
+    if (widget.timer.deadline != null) {
+      ticker = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (widget.timer.remaining(widget.clock()) == 0) {
+          t.cancel();
+          widget.timer.pause(widget.clock());
+          widget.onChange();
+        }
+        setState(() {});
+      });
+    }
+  }
+
   @override
   void dispose() {
-    timer?.cancel();
+    ticker?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final seconds = max(0, widget.minutes * 60 - watch.elapsed.inSeconds);
-    return Center(
-      child: tap(
-        () {
-          if (seconds == 0) watch.reset();
-          if (watch.isRunning) {
-            watch.stop();
-            timer?.cancel();
-          } else {
-            watch.start();
-            timer = Timer.periodic(const Duration(seconds: 1), (t) {
-              if (watch.elapsed.inMinutes >= widget.minutes) {
-                t.cancel();
-                watch.stop();
-              }
-              setState(() {});
-            });
-          }
-          setState(() {});
-        },
-        SizedBox.square(
-          dimension: 125,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Positioned.fill(
-                child: CircularProgressIndicator(
-                  value: seconds / (widget.minutes * 60),
-                  backgroundColor: lime,
-                  strokeWidth: 8,
+    final timer = widget.timer,
+        total = widget.minutes * 60,
+        seconds = timer.remaining(widget.clock());
+    final running = timer.deadline != null && seconds > 0;
+    return box(
+      col([
+        Center(
+          child: SizedBox.square(
+            dimension: 104,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: CircularProgressIndicator(
+                    value: seconds / total,
+                    backgroundColor: lime,
+                    strokeWidth: 8,
+                  ),
                 ),
-              ),
-              Center(
-                child: txt(
-                  '${watch.isRunning ? "Ⅱ" : "▶"}  ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, "0")}',
+                h(
+                  '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, "0")}',
+                  22,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
+        if (seconds == 0) Center(child: txt('Temps écoulé')),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            btn(
+              running
+                  ? 'Pause'
+                  : seconds == total || seconds == 0
+                  ? 'Démarrer'
+                  : 'Reprendre',
+              () {
+                if (seconds == 0) timer.reset(total);
+                if (running) {
+                  timer.pause(widget.clock());
+                } else {
+                  timer.resume(widget.clock());
+                }
+                sync();
+                widget.onChange();
+                setState(() {});
+              },
+              small: true,
+            ),
+            btn(
+              'Réinitialiser',
+              () {
+                timer.reset(total);
+                sync();
+                widget.onChange();
+                setState(() {});
+              },
+              small: true,
+              color: sand,
+            ),
+          ],
+        ),
+      ], 15),
     );
   }
 }

@@ -58,9 +58,29 @@ class _LoopState extends State<Loop> with SingleTickerProviderStateMixin {
 
 class Simmer extends StatelessWidget {
   final bool ready;
-  const Simmer({super.key, required this.ready});
+  final String message;
+  const Simmer({super.key, required this.ready, this.message = ''});
   @override
-  Widget build(BuildContext context) => Loop(
+  Widget build(BuildContext context) {
+    if (ready) {
+      return col([
+        gap(60),
+        Center(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: motion(context) * 2,
+            curve: Curves.easeOutBack,
+            builder: (_, v, child) => Transform.scale(scale: v, child: child),
+            child: circle('Check', null, color: lime, size: 100),
+          ),
+        ),
+        Center(child: h('Votre semaine est prête !', 26)),
+      ]);
+    }
+    return pot(context);
+  }
+
+  Widget pot(BuildContext context) => Loop(
     seconds: 4,
     build: (time) {
       final phase = (time * 4) % 1,
@@ -141,22 +161,7 @@ class Simmer extends StatelessWidget {
           ),
           h('Ça mijote…', 32),
           gap(),
-          if (!ready)
-            swap(
-              Text(
-                [
-                  "On regarde ce qu'il reste dans votre frigo…",
-                  "On cherche des recettes qui vous ressemblent…",
-                  "On fait attention à votre budget…",
-                  "On fait attention à votre budget…",
-                ][index],
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: green, fontSize: 17),
-              ),
-              index,
-            )
-          else
-            const _ReadyMessage(),
+          swap(Text(message, textAlign: TextAlign.center), message),
         ],
       );
     },
@@ -220,33 +225,6 @@ class _Steam extends CustomPainter {
 
   @override
   bool shouldRepaint(_Steam old) => true;
-}
-
-class _ReadyMessage extends StatelessWidget {
-  const _ReadyMessage();
-  @override
-  Widget build(BuildContext context) {
-    const messages = [
-      "On regarde ce qu'il reste dans votre frigo…",
-      "On cherche des recettes qui vous ressemblent…",
-      "On fait attention à votre budget…",
-      "Votre semaine est prête !",
-    ];
-    return TweenAnimationBuilder<double>(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(seconds: 4),
-      tween: Tween(begin: 0, end: 3.1),
-      builder: (c, v, child) => swap(
-        Text(
-          messages[v.floor()],
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: green, fontSize: 17),
-        ),
-        v.floor(),
-      ),
-    );
-  }
 }
 
 class Arrival extends StatelessWidget {

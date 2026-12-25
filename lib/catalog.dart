@@ -106,10 +106,11 @@ String money(int v) =>
 typedef Amounts = Map<String, int>;
 
 class Recipe {
-  final String name, tool, description;
+  final String key, name, tool, description;
   final int minutes, cost;
   final Amounts base;
   const Recipe(
+    this.key,
     this.name,
     this.minutes,
     this.cost,
@@ -143,6 +144,7 @@ class Recipe {
 
 const recipes = [
   Recipe(
+    'chorba-frik',
     'Chorba frik',
     60,
     400,
@@ -159,33 +161,33 @@ const recipes = [
     },
     'Une soupe algérienne au blé vert, à l’agneau et à la coriandre, idéale les soirs de Ramadan.',
   ),
-  Recipe('Loubia', 45, 650, 'Plaques', {
+  Recipe('loubia', 'Loubia', 45, 650, 'Plaques', {
     'Haricots blancs': 400,
     'Tomates': 200,
     'Oignons': 80,
     'Ail': 10,
     'Cumin': 4,
   }, 'Des haricots blancs mijotés à la tomate et au cumin.'),
-  Recipe('Makaroun bel batata', 35, 480, 'Plaques', {
+  Recipe('makaroun-batata', 'Makaroun bel batata', 35, 480, 'Plaques', {
     'Macaroni': 180,
     'Pommes de terre': 300,
     'Tomates': 200,
     'Oignons': 80,
   }, 'Des pâtes et des pommes de terre en sauce rouge.'),
-  Recipe('Omelette batata', 20, 420, 'Plaques', {
+  Recipe('omelette-batata', 'Omelette batata', 20, 420, 'Plaques', {
     'Pommes de terre': 300,
     'Œufs': 4,
     'Oignons': 60,
     'Huile': 30,
   }, 'Une omelette dorée aux pommes de terre.'),
-  Recipe('Chtitha batata', 40, 390, 'Plaques', {
+  Recipe('chtitha-batata', 'Chtitha batata', 40, 390, 'Plaques', {
     'Pommes de terre': 400,
     'Tomates': 200,
     'Ail': 10,
     'Oignons': 80,
     'Paprika': 4,
   }, 'Des pommes de terre mijotées à l’ail et au paprika.'),
-  Recipe('Tajine zitoune', 50, 1200, 'Plaques', {
+  Recipe('tajine-zitoune', 'Tajine zitoune', 50, 1200, 'Plaques', {
     'Poulet': 400,
     'Olives vertes': 100,
     'Carottes': 160,
@@ -194,6 +196,7 @@ const recipes = [
     'Citron': 50,
   }, 'Poulet mijoté aux olives vertes et au citron.'),
   Recipe(
+    'rechta',
     'Rechta',
     55,
     1150,
@@ -208,7 +211,7 @@ const recipes = [
     },
     'Des nouilles fines à la vapeur, accompagnées de poulet et de courgettes.',
   ),
-  Recipe('Couscous du vendredi', 80, 1350, 'Couscoussier', {
+  Recipe('couscous', 'Couscous du vendredi', 80, 1350, 'Couscoussier', {
     'Semoule': 200,
     'Agneau': 250,
     'Pois chiches': 100,

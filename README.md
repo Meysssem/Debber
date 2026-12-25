@@ -1,44 +1,59 @@
-﻿# Debber
+# Debber
 
-Démo Flutter pour Android, iOS et navigateur. La référence est [Page 1 du Figma](https://www.figma.com/design/VbyBTAhQRGxZcwRdSvKP32/Untitled?node-id=1-858).
+Application Flutter en français pour planifier les repas d’un foyer, prévoir les courses en DA et utiliser les aliments disponibles. Le projet reprend les illustrations et les composants de [Page 1 dans Figma](https://www.figma.com/design/VbyBTAhQRGxZcwRdSvKP32/Untitled?node-id=1-1416). L’affichage est pensé pour le téléphone et centré sur les écrans larges.
 
-## Lancer sur ce poste
+## Démarrer
 
-Double-cliquer sur **lancer-debber.cmd**. Le script emploie Flutter dans `.sdk\flutter` et ouvre Chrome en mode release. Garder le terminal ouvert. Pour une présentation téléphonique, régler le navigateur sur 390 × 844. L’affichage est centré sur ordinateur.
+Sur ce poste Windows, double-cliquer sur **lancer-debber.cmd**. Une fois le serveur prêt, ouvrir [Debber sur cet ordinateur](http://127.0.0.1:7370/) dans le navigateur habituel. Garder le terminal ouvert. Le script utilise le SDK local dans `.sdk\flutter` ou celui du PATH. Le SDK local est exclu de Git.
 
-Avec un SDK Flutter stable installé, dans le répertoire du projet, exécuter les commandes suivantes.
+Pour une nouvelle installation, utiliser Flutter stable avec Dart 3.14.4 ou compatible. La version vérifiée ici est Flutter 3.50.4. Depuis la racine du projet, exécuter les commandes suivantes.
 
 ```sh
 flutter pub get
-flutter run -d chrome --release --no-web-resources-cdn
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 7370 --release --no-web-resources-cdn
 ```
 
-Pour Android ou iOS, utiliser `flutter devices` puis `flutter run -d ID`. Les outils de compilation natifs restent nécessaires. iOS requiert macOS et Xcode.
+- **Android et iOS** — Lancer `flutter devices`, puis `flutter run -d ID` en remplaçant ID par l’identifiant du téléphone. Android nécessite les outils Android. Pour iOS, utiliser un Mac, Xcode et la signature du projet Runner.
+- **Web à partager** — Construire avec `flutter build web --release --no-web-resources-cdn`. Publier le contenu de `build/web` sur un hébergement HTTPS pour l’ouvrir sur un autre appareil. L’adresse 127.0.0.1 est réservée à l’ordinateur qui lance la démo. Le projet ne contient aucun serveur métier.
+- **Données conservées** — Revenir dans le même profil de navigateur, avec le même protocole, le même hôte et le même port. Les données de `localhost` et de `127.0.0.1` sont distinctes. Un profil temporaire ou privé peut perdre ses données en fermant le navigateur.
 
-## Démonstration
+## Parcours conseillé
 
-1. L’accueil ouvre la session de Samia le lundi 14 décembre 2026 avant le déjeuner. Le foyer de deux personnes prépare quatre portions de chorba. Le budget affiche 2 100 DA déjà payés et 4 350 DA d’achats estimés pour les repas futurs.
-2. Toucher **Voir tout le planning**, puis **Changer un plat**. Choisir une recette, comparer et confirmer. Le sac ouvre les courses recalculées. La coche se retrouve dans les deux vues. Une ligne commune apparaît sous la première recette concernée et détaille les autres usages.
-3. Ouvrir **Valider mes achats**. Toucher une ligne pour modifier sa quantité, son prix et son rangement. Sans prix, la prévision est partielle. Toucher **Mon budget** sur l’accueil puis **Déjà dépensé** pour compléter le prix.
-4. Après rechargement, cuisiner la chorba. Passer les étapes, confirmer les quantités, déclarer deux portions restantes et les réserver pour demain. Le garde-manger sépare les ingrédients et les restes.
-5. L’icône orange donne accès à la saisie, à la photo de démonstration et au code-barres. Essayer 8032693240818 pour les penne, 6130000000001 pour le lait ou un autre code pour le cas introuvable.
-6. Toucher le portrait puis **Mon foyer** et **Créer un nouveau foyer**. Pour voir l’accueil initial, utiliser **Se déconnecter**, puis **Commencer**. Sélectionner les goûts par toucher ou glisser vers la droite. Glisser vers la gauche retire la sélection. Les suggestions supplémentaires influencent les familles de recettes.
-7. Pour essayer un dépassement, ramener le plafond à 6 000 DA depuis le budget de la session initiale. Vérifier la proposition avant application.
+1. Choisir **Essayer la démo de Samia** pour ouvrir un foyer déjà renseigné. **Commencer** crée un brouillon personnel en neuf étapes. Les réponses, les goûts sélectionnés et les lots sont conservés. Choisir un inventaire complet, partiel, à compléter ou vide avant la première proposition.
+2. Depuis **Voir tout le planning**, essayer **Changer un plat** à midi ou le soir. La comparaison indique les recettes, les quantités à acheter et les prévisions. Annuler laisse le planning intact. Parcourir les semaines avec les flèches, rétablir un repas depuis **Absences** ou lancer **Régénérer** pour une nouvelle semaine.
+3. Dans **Courses**, cocher un ingrédient, changer de vue, puis ouvrir **Valider mes achats**. Modifier la quantité, le prix, la date et le rangement de chaque ligne et l’enregistrer. Confirmer seulement une partie du besoin pour voir le complément restant. Les prix absents se corrigent dans **Mon budget → Déjà dépensé**.
+4. Dans **Mon budget**, fixer un plafond inférieur au total prévu pour consulter le dépassement. Les alternatives concernent les repas à venir. Les achats réalisés sont conservés. En colocation, le partage égal est calculé sur les courses.
+5. Ouvrir **Cuisiner**, consulter le stock pendant la recette, quitter puis reprendre une étape et son minuteur. Vérifier les quantités réellement utilisées. Après validation, indiquer les portions restantes et choisir **Prévoir ces restes**. Le repas suivant apparaît automatiquement.
+6. Utiliser l’icône orange pour la caméra, la galerie, le scanner, un code saisi, une saisie libre ou l’un des deux exemples. Les codes locaux sont `8032693240818` pour les penne et `6130000000001` pour le lait. Un autre code permet de tester le produit introuvable. La démo de Samia exclut notamment le lactose.
+7. Le portrait ouvre le profil. **Mon foyer** permet de modifier les goûts, les absences, les contraintes et les autres réglages. **Se déconnecter** revient à l’accueil initial sans effacer les données. La démo et le foyer personnel sont indépendants. La validation d’un nouveau foyer personnel demande confirmation si un foyer existe déjà.
 
-## Organisation
+## Choix techniques
 
-- `lib/catalog.dart`, `lib/instructions.dart` et `lib/icons.dart` contiennent les données, les étapes et les références des pictogrammes.
-- `lib/store.dart` définit le dépôt initial, les préférences et le modèle partagé Kitchen. Les achats et cuissons portent un identifiant d’opération. Les besoins futurs consomment une copie des soldes dans l’ordre des dates de péremption.
-- `lib/ui.dart` et `lib/motion.dart` regroupent les composants, le thème et les animations. Les autres modules sont organisés par parcours.
-- `assets/` contient les visuels de la maquette. Les fichiers des polices variables et leurs licences se trouvent dans `fonts/`.
+| Responsabilité | Modules | Rôle |
+| --- | --- | --- |
+| Démarrage et présentation | `lib/main.dart`, `setup.dart`, `planning.dart`, `shopping.dart`, `pantry.dart`, `cooking.dart`, `profile.dart`, `intake.dart` | Ouverture de session, navigation et écrans par parcours |
+| Design | `ui.dart`, `motion.dart`, `icons.dart`, `assets/`, `fonts/` | Thème, DM Sans, Fredoka, couleurs, éléments Figma, marmite, transitions et réduction des animations |
+| État du foyer | `store.dart`, `domain.dart` | Modèles, horloge injectable, achats, cuisson, réservations, mouvements et budget. Kitchen notifie les vues avec ChangeNotifier |
+| Calcul | `planner.dart` | Interface PlanningEngine, heuristique locale et allocation FEFO du stock par date de péremption |
+| Stockage | `repository.dart`, `snapshot.dart`, `db_io.dart`, `db_web.dart` | Session, interface HouseholdRepository, instantané versionné, Sembast sur disque ou IndexedDB |
+| Catalogue | `demo.dart`, `catalog.dart`, `instructions.dart` | Foyer d’exemple, recettes, prix locaux et instructions |
+| Entrées | `capture.dart`, `intake.dart`, `products.dart` | Appareils, reprise de sélection et interfaces ProductLookup et FoodRecognition |
 
-## Limites de la simulation
+Le planning d’un jour utilise deux créneaux. La semaine va du dimanche au samedi. Pour la démonstration locale, le déjeuner est considéré comme passé à 14 h et le dîner à 21 h, selon l’heure de l’appareil. Le calendrier français suit les dates civiles. Un mois est un mois civil. Quand une semaine en chevauche deux, le résumé affiche la période ayant le moins de marge et le détail permet de consulter l’autre. Les dépenses sont datées de l’achat et les besoins estimés de la date prévue du repas.
 
-La session vit en mémoire. Un rechargement réinitialise les données. Les dates sont limitées à décembre 2026 et les plannings aux semaines du 13 et du 20. Les prix sont fictifs. Le budget mensuel affiche les dépenses connues et les besoins de la semaine chargée. Les estimations de recettes et les montants d’achat tiennent compte de bases différentes, puisque le stock réduit les courses.
+Une proposition est calculée séparément puis validée avant application. Le stock est simulé dans l’ordre chronologique des repas, avec les lots valides à échéance proche en premier. Une quantité déjà affectée à un repas ne peut pas couvrir un autre repas. La cuisson débite les quantités réellement validées. Les restes réservés réduisent les quantités à préparer.
 
-Le moteur classe huit recettes complètes selon les ingrédients, les contraintes, les goûts et le coût. Il utilise une heuristique locale sans garantie d’optimalité. Les restrictions reposent sur les métadonnées fictives du catalogue. La caméra, le flash, les permissions et la reconnaissance sont simulés. Le partage copie du texte. Les alertes ne sont pas envoyées au système. L’arabe et le mode Ramadan sont des préférences enregistrées pour la session. Seul le partage égal est calculé. Les extensions A10 à A13 attendent les règles définitives. Aucun compte réel, appel API ou synchronisation.
+Un identifiant d’opération empêche la répétition d’un paiement ou d’une cuisson. Les identifiants, soldes, brouillons et historiques sont écrits ensemble. Les écritures sont ordonnées. En cas d’échec, l’application signale l’erreur. Si un autre onglet a modifié le foyer, rouvrir le dernier état enregistré avant de recommencer. Il n’y a ni fusion entre onglets, ni synchronisation entre appareils, ni chiffrement applicatif du stockage local.
 
-## Vérification
+## Caméra et limites de la démo
+
+Les modules [camera](https://pub.dev/packages/camera), [image_picker](https://pub.dev/packages/image_picker) et [mobile_scanner](https://pub.dev/packages/mobile_scanner) pilotent respectivement la prise de vue, l’import et le décodage. Les déclarations natives sont dans AndroidManifest.xml et Info.plist. Sur le Web, utiliser HTTPS ou la boucle locale et autoriser la caméra. Le décodeur Web peut nécessiter une connexion. Le flash et les vibrations dépendent du matériel.
+
+Les photos personnelles restent sur l’appareil. Debber ne les envoie à aucun service et ne les enregistre pas dans la base. La galerie ou la caméra du système peut conserver son propre fichier. Après interruption, les lignes de produits enregistrées sont récupérables sans la photo. Seul l’exemple fourni génère une liste simulée. Une photo personnelle ouvre la saisie assistée. Les informations d’allergènes du petit catalogue sont indicatives et la composition inconnue est signalée.
+
+Le catalogue de huit recettes, les prix, le calcul de planning, les deux références de produits et la reconnaissance d’exemple sont locaux. Restent à intégrer les API de produits et de prix, la reconnaissance des aliments avec consentement, le moteur d’optimisation et, si nécessaire, les comptes et la synchronisation. Le partage copie la liste dans le presse-papiers. La préférence de langue, le mode Ramadan et les alertes sont mémorisés. Les textes restent en français et les notifications système ne sont pas envoyées. Le refus d’autorisation des notifications est simulable dans la démo. Les règles individuelles, horaires de Ramadan, répartitions avancées et indicateurs A10 à A13 restent à définir.
+
+## Vérifier
 
 ```sh
 flutter analyze
@@ -46,4 +61,8 @@ flutter test
 flutter build web --release --no-web-resources-cdn
 ```
 
-Les tests couvrent les calculs et des parcours interactifs. Pour recréer les captures locales dans le dossier de travail existant, utiliser `flutter test --dart-define=CAPTURE=true test/widget_test.dart`. Les performances sur téléphone physique restent à mesurer en mode profile.
+Les tests couvrent le métier, les widgets et les parcours de bout en bout avec services locaux. Pour enregistrer les captures sur ce poste, utiliser `flutter test --dart-define=CAPTURE=true test/widget_test.dart` avec un dossier `.sdk` existant. Les dimensions testées vont de 320 à 430 pixels logiques. Les tests figent la date pour rendre les comparaisons reproductibles. Le lundi matin de référence donne 2 100 DA dépensés et 4 350 DA à acheter, soit 6 450 DA prévus.
+
+La cible de vérification Web dédiée crée une base IndexedDB temporaire, la ferme, la rouvre, rejoue un achat et vérifie qu’il n’est débité qu’une fois. La lancer avec `flutter run -d chrome --release --no-web-resources-cdn -t test/web_storage.dart`. Dans la console du navigateur, `document.documentElement.dataset.debberTest` vaut `ok` après le premier rendu réussi.
+
+La [grille de recette des 83 cas](docs/recette.md) précise la couverture et les contrôles matériels qui restent à faire sur Android, iPhone et Safari.

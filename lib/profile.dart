@@ -10,11 +10,13 @@ extension _Profile on _HomeState {
           col([
             Row(
               children: [
-                img('51b984aa15a8c50c', 68, 68, 40),
+                k.demo
+                    ? img('51b984aa15a8c50c', 68, 68, 40)
+                    : circle('User', null, color: lime),
                 gap(),
                 Expanded(
                   child: col([
-                    h('Samia', 26, white),
+                    h(k.demo ? 'Samia · Démo' : 'Mon foyer', 26, white),
                     txt('Foyer de ${p.people} personnes', 15, white),
                   ]),
                 ),
@@ -101,7 +103,22 @@ extension _Profile on _HomeState {
                     ['Produits à consommer', 'Repas du jour', 'Courses'][i],
                   ),
                 ),
-              sub('Simulation locale · aucune alerte système.'),
+              sub('Préférences locales · aucune alerte système envoyée.'),
+              if (k.demo)
+                tile(
+                  'Simuler un refus d’autorisation',
+                  () => sheet(
+                    ctx,
+                    (subContext, _) => col([
+                      h('Notifications refusées', 22),
+                      sub(
+                        'Simulation · vérifiez les autorisations de Debber dans les réglages de votre appareil.',
+                      ),
+                      btn('Voir les réglages', () => Navigator.pop(subContext)),
+                    ]),
+                  ),
+                  start: glyph('Bell'),
+                ),
             ]),
           ),
           detail: k.alerts.any((v) => v) ? 'Activées' : 'Désactivées',
@@ -127,13 +144,11 @@ extension _Profile on _HomeState {
           if (await confirm(
                 c,
                 'Se déconnecter ?',
-                'Les modifications de démonstration seront perdues.',
+                'Votre foyer reste enregistré sur cet appareil.',
                 'Se déconnecter',
               ) &&
               mounted) {
-            go(0);
-            welcome = true;
-            refresh();
+            logout();
           }
         }),
       ], top: header(c, 'Profil')),
@@ -168,8 +183,15 @@ extension _Profile on _HomeState {
               times[p.time],
             ][e.key],
           ),
-        tile('Partage du budget', splitBudget, detail: splits[p.split]),
-        btn('Créer un nouveau foyer', () => configure(), color: sand),
+        if (p.kind == 2)
+          tile('Partage du budget', splitBudget, detail: splits[p.split]),
+        btn(
+          session.draft == null
+              ? 'Créer un nouveau foyer'
+              : 'Continuer la configuration',
+          () => configure(),
+          color: sand,
+        ),
       ], top: header(c, 'Votre foyer')),
     ),
   );

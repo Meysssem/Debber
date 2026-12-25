@@ -3,22 +3,24 @@ import 'package:debber/catalog.dart';
 import 'package:debber/store.dart';
 
 void main() {
+  DateTime now() => DateTime(2026, 12, 14, 9);
+  final d = dayOf(now());
   late Kitchen k;
   setUp(() {
-    k = Kitchen(DemoRepository());
+    k = Kitchen.example(clock: now);
   });
   test('T01 inventaire partiel', () {
-    final a = Kitchen()..stock.add(Lot('Tomates', 500));
-    expect(a.shopping({28: Meal(0, 12)})['Tomates'], 700);
+    final a = Kitchen(clock: now)..stock.add(Lot('Tomates', 500, bought: d));
+    expect(a.shopping({d * 2 + 0: Meal(0, 12)})['Tomates'], 700);
   });
   test('T02–04 créneaux et absences', () {
     final p = k.prefs;
     expect(p.active.length, 12);
-    p.start = 20;
+    p.start = d + 6;
     expect(p.active.length, 14);
     p.mode = 1;
-    p.repeat.add(49 % 14);
-    p.absent.add(49);
+    p.repeat.add((d * 2 + 21) % 14);
+    p.absent.add(d * 2 + 21);
     expect(p.active.length, 6);
     p.mode = 2;
     p.repeat.clear();
@@ -26,9 +28,9 @@ void main() {
     expect(p.active.length, 14);
   });
   test('T05 et T19 transfert partiel idempotent', () {
-    final a = Kitchen()..plan = {28: Meal(0, 20)};
+    final a = Kitchen(clock: now)..plan = {d * 2 + 0: Meal(0, 20)};
     for (int i = 0; i < 2; i++) {
-      a.purchase([Lot('Tomates', 1500, paid: 240)], 'A');
+      a.purchase([Lot('Tomates', 1500, bought: d, paid: 240)], 'A');
     }
     expect(a.stock.length, 1);
     expect(a.expenses.length, 1);
@@ -36,25 +38,28 @@ void main() {
   });
   test('T06 prévisualisation et application', () {
     final before = k.needs;
-    final draft = {...k.plan, 31: Meal(6, 2)};
+    final draft = {...k.plan, d * 2 + 3: Meal(6, 2)};
     expect(k.forecast(draft), isNot(k.total));
     expect(k.needs, before);
     k.apply(draft, k.prefs);
     expect(k.needs, isNot(before));
-    expect(k.plan[31]!.id, 6);
+    expect(k.plan[d * 2 + 3]!.id, 6);
   });
   test('T07 et T10 cuisson unique, puis restes', () {
     final used = recipes.first.ingredients(4)..['Tomates'] = 350;
     for (int i = 0; i < 2; i++) {
-      expect(k.cook('m', 28, used), true);
-      k.feedback('m', 0, 2, 28, 'Frigo', 0);
+      expect(
+        k.cook('m', d * 2, used),
+        i == 0 ? Outcome.applied : Outcome.duplicate,
+      );
+      k.feedback('m', 0, 2, d * 2 + 0, 'Frigo', 0);
     }
     expect(k.available('Tomates'), 650);
-    expect(k.future.first, 29);
+    expect(k.future.first, d * 2 + 1);
     final l = k.stock.last;
-    k.plan[30] = Meal(0, 2, leftover: l, reserved: 2);
+    k.plan[d * 2 + 2] = Meal(0, 2, leftover: l, reserved: 2);
     expect(k.reserved(l), 2);
-    expect(k.cook('b', 30, {}), true);
+    expect(k.cook('b', d * 2 + 2, {}), Outcome.applied);
     expect(k.available('Tomates'), 650);
     expect(l.q, 0);
   });
@@ -64,9 +69,9 @@ void main() {
     k.adjust(l, l.copy()..q = 750, 'Correction');
     expect(k.movements.last.$3, -50);
     expect(k.movements.first.$3, -200);
-    k.cook('m', 28, {});
+    k.cook('m', d * 2 + 0, {});
     k.generate(k.prefs);
-    expect(k.plan[28]!.done, true);
+    expect(k.plan[d * 2 + 0]!.done, true);
     expect(l.q, 750);
   });
   test('T11 et T12 budget', () {
@@ -84,9 +89,11 @@ void main() {
     expect(k.generate(k.prefs), isEmpty);
   });
   test('T17 et T18 libre, stock et liste vide', () {
-    expect(k.cook('free', null, {'Tomates': 200}), true);
-    expect(k.future.first, 28);
-    k.purchase([for (final e in k.needs.entries) Lot(e.key, e.value)], 'all');
+    expect(k.cook('free', null, {'Tomates': 200}, recipe: 0), Outcome.applied);
+    expect(k.future.first, d * 2 + 0);
+    k.purchase([
+      for (final e in k.needs.entries) Lot(e.key, e.value, bought: d),
+    ], 'all');
     expect(k.needs, isEmpty);
   });
 }

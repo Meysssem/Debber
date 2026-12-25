@@ -5,7 +5,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:debber/main.dart';
+
+import 'fixtures.dart';
 
 void main() {
   testWidgets('Accueil → Planning → changement de repas → courses', (t) async {
@@ -19,7 +20,7 @@ void main() {
       }
     });
     final key = GlobalKey();
-    await t.pumpWidget(RepaintBoundary(key: key, child: const Debber()));
+    await t.pumpWidget(RepaintBoundary(key: key, child: exampleApp()));
     Future<void> shot(String name) async {
       await t.pumpAndSettle();
       if (!const bool.fromEnvironment('CAPTURE')) return;
@@ -39,6 +40,8 @@ void main() {
     }
 
     Future<void> hit(Finder f) async {
+      await t.ensureVisible(f.first);
+      await t.pumpAndSettle();
       await t.tap(f.first);
       await t.pumpAndSettle();
     }

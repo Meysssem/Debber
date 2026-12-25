@@ -43,7 +43,8 @@ extension _Shopping on _HomeState {
                 tag('Confiance moyenne'),
               ),
               gap(2),
-              btn('Diviser entre colocataires', splitBudget, color: white),
+              if (p.kind == 2)
+                btn('Diviser entre colocataires', splitBudget, color: white),
             ]),
           ],
         ),
@@ -53,19 +54,15 @@ extension _Shopping on _HomeState {
         byRecipe = i == 1;
         refresh();
       }),
-      if (k.inventory != 'Confirmé')
+      if (k.inventory != 'Confirmé' && k.inventory != 'Vide')
         tag('Stock à vérifier · ${k.inventory}', butter),
-      if (needs.isEmpty)
+      if (k.plan.isEmpty)
+        tile('Aucun repas planifié', () => go(1), detail: 'Ouvrir le planning')
+      else if (needs.isEmpty)
         tile(
           'Vous avez tout ce qu’il faut',
           () => go(1),
           start: glyph('Check'),
-        ),
-      if (k.checks.isNotEmpty)
-        btn(
-          'Valider mes achats (${k.checks.length})',
-          checkout,
-          icon: 'ShoppingBasket',
         ),
       if (byRecipe)
         sub(
@@ -89,8 +86,7 @@ extension _Shopping on _HomeState {
                 const Divider(height: 1, color: cream),
               tap(
                 () {
-                  if (!k.checks.add(name)) k.checks.remove(name);
-                  k.update();
+                  k.check(name);
                 },
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
@@ -120,6 +116,11 @@ extension _Shopping on _HomeState {
                         child: col([
                           txt(name, 15, ink, 700),
                           sub(qty(needs[name]!, unit(name))),
+                          if (k.edited.contains(name) &&
+                              k.checks.contains(name))
+                            sub(
+                              'Panier · ${qty(k.cart[name]!.q, k.cart[name]!.u)}',
+                            ),
                           if (byRecipe)
                             for (final e in allocation.entries)
                               if (e.value.containsKey(name))
@@ -140,7 +141,7 @@ extension _Shopping on _HomeState {
           pad: 10,
         ),
       ],
-      if (k.checks.isNotEmpty) btn('Valider mes achats', checkout),
+
       link('Mon budget', budget),
     ], 13);
   }
@@ -189,17 +190,35 @@ extension _Shopping on _HomeState {
       btn('Fermer', () => Navigator.pop(c)),
     ]),
   );
-  Future<void> checkout() async {
-    final token = Object();
+  Widget purchaseBar() {
     final lines = [
-      for (final name in k.checks)
-        Lot(
-          name,
-          k.needs[name]!,
-          place: products[name]!.$1 == 3 ? 'Placard' : 'Frigo',
-        ),
+      for (final n in k.checks)
+        if (k.cart[n] != null) k.cart[n]!,
     ];
-    bool interrupted = false;
+    final total = lines.fold<int>(
+      0,
+      (v, l) => v + (l.paid ?? price(l.name, l.q)),
+    );
+    return box(
+      row(
+        btn(
+          'Valider mes achats (${lines.length})',
+          lines.isEmpty ? null : checkout,
+          small: true,
+        ),
+        txt('≈ ${money(total)}', 14, ink, 700),
+      ),
+      color: lime,
+      pad: 10,
+      shadow: true,
+    );
+  }
+
+  Future<void> checkout() async {
+    final token = k.purchaseId;
+    final lines = [for (final n in k.checks) k.cart[n]!];
+    k.update();
+    bool interrupted = false, busy = false;
     await push<void>(
       context,
       (c) => StatefulBuilder(
@@ -211,9 +230,10 @@ extension _Shopping on _HomeState {
                 l.name,
                 () async {
                   final draft = l.copy();
-                  if (await editLot(c, draft, payment: true)) {
+                  if (await editLot(c, draft, payment: true) && c.mounted) {
                     rebuild(() {
                       lines[lines.indexOf(l)] = draft;
+                      k.editCart(draft);
                     });
                   }
                 },
@@ -224,9 +244,15 @@ extension _Shopping on _HomeState {
               ),
             if (lines.any((l) => l.paid == null))
               tag('Prix inconnus · le budget sera partiel', butter),
+            box(
+              txt(
+                "Total connu · ${money(lines.fold<int>(0, (sum, line) => sum + (line.paid ?? 0)))}",
+              ),
+              color: lime,
+            ),
             if (interrupted)
               txt('Confirmation interrompue. Brouillon conservé.', 14, red)
-            else
+            else if (k.demo)
               link(
                 'Simuler une interruption',
                 () => rebuild(() {
@@ -235,12 +261,28 @@ extension _Shopping on _HomeState {
               ),
           ],
           top: header(c, 'Valider mes achats'),
-          bottom: btn(interrupted ? 'Réessayer' : 'Confirmer les achats', () {
-            k.purchase(lines, token);
-            Navigator.pop(c);
-            toast(context, 'Achats enregistrés · Stock actualisé');
-            if (k.total > p.limit) resolve(context, k.plan);
-          }, icon: 'ShoppingBasket'),
+          bottom: btn(
+            interrupted ? 'Réessayer' : 'Confirmer les achats',
+            () async {
+              if (busy) return;
+              busy = true;
+              final outcome = k.purchase(lines, token);
+              if (outcome != Outcome.applied && outcome != Outcome.duplicate) {
+                busy = false;
+                toast(c, 'Vérifiez les lignes. Aucun achat enregistré.');
+                return;
+              }
+              if (outcome == Outcome.duplicate) session.save();
+              if (!await saved(c) || !c.mounted || !mounted) {
+                busy = false;
+                return;
+              }
+              Navigator.pop(c);
+              toast(context, 'Achats enregistrés · Stock actualisé');
+              if (k.total > p.limit) resolve(context, k.plan);
+            },
+            icon: 'ShoppingBasket',
+          ),
         ),
       ),
     );
@@ -252,14 +294,7 @@ extension _Shopping on _HomeState {
       c,
       (ctx, rebuild) => col([
         h('Budget courses'),
-        tabs(['Par semaine', 'Par mois'], draft.monthly ? 1 : 0, (i) {
-          draft.monthly = i == 1;
-          rebuild();
-        }),
-        field('Montant en DA', '${draft.limit}', (v) {
-          draft.limit = int.tryParse(v) ?? 0;
-          rebuild();
-        }, number: true),
+        budgetInput(draft, rebuild),
         if (draft.monthly)
           sub('Part indicative sur ces jours · ${money(draft.allowance)}'),
         btn(
@@ -278,19 +313,29 @@ extension _Shopping on _HomeState {
         Future<void> edit() async {
           final pref = await editBudget(c, p);
           if (pref == null || !c.mounted) return;
-          k.apply(k.plan, pref);
-          if (k.total > pref.limit) resolve(c, k.plan);
+          if (k.forecast(k.plan, pref) > pref.limit) {
+            await resolve(c, k.plan, settings: pref);
+          } else {
+            k.apply(k.plan, pref);
+          }
         }
 
         final diff = p.limit - k.total;
         return page(
           [
             h(p.monthly ? 'Budget du mois' : 'Budget de la semaine'),
-            sub(
-              p.monthly
-                  ? 'Décembre 2026'
-                  : 'Du dimanche ${p.end - 6} au samedi ${p.end} décembre',
-            ),
+            sub(rangeLabel(k.currentBudget.from, k.currentBudget.to)),
+            if (p.monthly)
+              for (final b
+                  in k
+                      .budgets(k.plan, p)
+                      .where((b) => b.from != k.currentBudget.from))
+                tile(
+                  rangeLabel(b.from, b.to),
+                  () => expenses(c, period: b),
+                  detail:
+                      'Payé · ${money(b.spent)}   Reste · ${money(b.remaining)}\nPrévision · ${money(b.total)}${b.partial ? " · partielle" : ""}',
+                ),
             box(
               col([
                 row(
@@ -336,7 +381,7 @@ extension _Shopping on _HomeState {
             tile(
               'Reste à acheter',
               () => go(3),
-              end: txt('${money(k.estimate(k.needs))}  ›'),
+              end: txt('${money(k.currentBudget.remaining)}  ›'),
             ),
             if (diff < 0) btn('Adapter le planning', () => resolve(c, k.plan)),
             h('Période du budget', 21),
@@ -355,7 +400,7 @@ extension _Shopping on _HomeState {
               ),
               color: butter,
             ),
-            if (p.start == 14)
+            if (p.start != sunday(p.start))
               sub('Semaine entamée · vérifiez les dépenses antérieures.'),
           ],
           top: header(c, 'Mon budget', circle('Pencil', edit)),
@@ -364,13 +409,24 @@ extension _Shopping on _HomeState {
       },
     ),
   );
-  void expenses(BuildContext context) => push(
+  void expenses(BuildContext context, {BudgetPeriod? period}) => push(
     context,
     (c) => ListenableBuilder(
       listenable: k,
       builder: (c, _) => page([
-        if (k.period(p).isEmpty) sub('Aucune dépense'),
-        for (final e in k.period(p))
+        if (k.expenses
+            .where(
+              (e) =>
+                  e.day >= (period ?? k.currentBudget).from &&
+                  e.day <= (period ?? k.currentBudget).to,
+            )
+            .isEmpty)
+          sub('Aucune dépense'),
+        for (final e in k.expenses.where(
+          (e) =>
+              e.day >= (period ?? k.currentBudget).from &&
+              e.day <= (period ?? k.currentBudget).to,
+        ))
           tile(
             e.name,
             () {
@@ -378,7 +434,7 @@ extension _Shopping on _HomeState {
               sheet(
                 c,
                 (ctx, rebuild) => col([
-                  h('Prix payé · ${e.day} déc.', 24),
+                  h('Prix payé · ${dateLabel(e.day)}', 24),
                   field('Montant en DA', v?.toString() ?? '', (value) {
                     v = value.isEmpty ? null : int.tryParse(value) ?? -1;
                     rebuild();
@@ -388,19 +444,77 @@ extension _Shopping on _HomeState {
                     (v ?? 0) < 0
                         ? null
                         : () {
-                            e.paid = v;
-                            k.update();
+                            k.correctPrice(e, v);
                             Navigator.pop(ctx);
+                            if (k.total > p.limit) resolve(c, k.plan);
                           },
                   ),
                 ]),
               );
             },
             detail:
-                '${e.day} décembre · ${e.paid == null ? "À compléter" : money(e.paid!)}',
+                '${dateLabel(e.day)} · ${e.paid == null ? "À compléter" : money(e.paid!)}',
             end: glyph('Pencil'),
           ),
       ], top: header(c, 'Dépenses')),
     ),
   );
+
+  Widget budgetInput(Preferences draft, VoidCallback rebuild) {
+    final minValue = draft.monthly ? 8000.0 : 2000.0,
+        maxValue = draft.monthly ? 120000.0 : 30000.0;
+    return col([
+      tabs(['Semaine', 'Mois'], draft.monthly ? 1 : 0, (i) {
+        if (draft.monthly == (i == 1)) return;
+        final days = monthEnd(draft.start) - monthStart(draft.start) + 1;
+        draft.limit = (draft.limit * (i == 1 ? days / 7 : 7 / days)).round();
+        draft.monthly = i == 1;
+        rebuild();
+      }),
+      box(
+        col([
+          row(
+            h(money(draft.limit), 29),
+            sub(draft.monthly ? '/ mois' : '/ semaine'),
+          ),
+          Slider(
+            value: draft.limit.toDouble().clamp(minValue, maxValue),
+            min: minValue,
+            max: maxValue,
+            activeColor: orange,
+            thumbColor: green,
+            divisions: ((maxValue - minValue) / 500).round(),
+            onChanged: (v) {
+              draft.limit = v.round();
+              rebuild();
+            },
+          ),
+          row(sub(money(minValue.toInt())), sub(money(maxValue.toInt()))),
+          link('Saisir un autre montant', () async {
+            int? value = draft.limit;
+            final amount = await sheet<int>(
+              context,
+              (ctx, r) => col([
+                field('Budget en DA', '${draft.limit}', (v) {
+                  value = int.tryParse(v);
+                  r();
+                }, number: true),
+                btn(
+                  'Valider',
+                  (value ?? 0) > 0 ? () => Navigator.pop(ctx, value) : null,
+                ),
+              ]),
+            );
+            if (amount != null) {
+              draft.limit = amount;
+              rebuild();
+            }
+          }),
+          if (draft.monthly)
+            sub('Enveloppe indicative au prorata des jours du mois.'),
+        ]),
+        shadow: true,
+      ),
+    ]);
+  }
 }

@@ -196,16 +196,36 @@ Widget circle(
   VoidCallback? on, {
   Color color = white,
   Color fg = ink,
-  double size = 43,
-}) => box(
-  SizedBox.square(
-    dimension: size,
-    child: Center(child: glyph(key, 20, fg)),
+  double size = 44,
+  String? label,
+}) => Semantics(
+  label: on == null
+      ? null
+      : label ??
+            const {
+              'ArrowLeft': 'Retour',
+              'ArrowRight': 'Suivant',
+              'Refrigerator': 'Garde-manger',
+              'Plus': 'Ajouter',
+              'Minus': 'Diminuer',
+              'X': 'Fermer',
+              'Search': 'Rechercher',
+              'Zap': 'Flash',
+              'Share2': 'Partager la liste',
+              'Pencil': 'Modifier',
+              'User': 'Profil',
+            }[key],
+  button: on != null,
+  child: box(
+    SizedBox.square(
+      dimension: size,
+      child: Center(child: glyph(key, 20, fg)),
+    ),
+    on: on,
+    pad: 0,
+    color: color,
+    radius: size,
   ),
-  on: on,
-  pad: 0,
-  color: color,
-  radius: size,
 );
 Widget btn(
   String label,
@@ -221,7 +241,7 @@ Widget btn(
     style: FilledButton.styleFrom(
       backgroundColor: color,
       foregroundColor: textColor,
-      minimumSize: Size(0, small ? 36 : 54),
+      minimumSize: Size(0, small ? 40 : 54),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       padding: EdgeInsets.symmetric(horizontal: small ? 13 : 18, vertical: 6),
     ),
@@ -344,12 +364,17 @@ Widget field(
   String initial,
   ValueChanged<String> on, {
   bool number = false,
+  bool decimal = false,
   Key? key,
 }) => TextFormField(
   key: key,
   initialValue: initial,
   onChanged: on,
-  keyboardType: number ? TextInputType.number : TextInputType.text,
+  keyboardType: decimal
+      ? const TextInputType.numberWithOptions(decimal: true)
+      : number
+      ? TextInputType.number
+      : TextInputType.text,
   decoration: InputDecoration(labelText: label),
 );
 Widget header(BuildContext c, String title, [Widget? action]) => Row(
@@ -395,7 +420,15 @@ void toast(BuildContext c, String msg) {
       SnackBar(
         content: txt(msg, 14, white),
         backgroundColor: ink,
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 98),
+        margin: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          MediaQuery.sizeOf(c).height - MediaQuery.viewInsetsOf(c).bottom > 410
+              ? 166
+              : 12,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         duration: const Duration(milliseconds: 1700),
         behavior: SnackBarBehavior.floating,
       ),
